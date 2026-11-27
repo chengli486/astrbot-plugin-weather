@@ -1,0 +1,2404 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>天气</title>
+    <script src="/api/plugin/page/bridge-sdk.js"></script>
+    <style>
+      :root {
+        --sky: 47, 107, 255;
+        --bg-base: #eff2f7;
+        --surface: rgba(255, 255, 255, 0.82);
+        --field: #ffffff;
+        --text: #1a2030;
+        --muted: #6b7488;
+        --line: rgba(26, 32, 48, 0.07);
+        --line-strong: rgba(26, 32, 48, 0.13);
+        --accent: #2f6bff;
+        --ok: #12a06b;
+        --warn: #dd8a20;
+        --bad: #de4a4a;
+        --shadow-sm: 0 1px 2px rgba(16, 24, 40, 0.04), 0 12px 26px -16px rgba(16, 24, 40, 0.18);
+        --shadow-lg: 0 2px 6px rgba(16, 24, 40, 0.05), 0 26px 50px -24px rgba(16, 24, 40, 0.26);
+        --radius: 20px;
+        /* 降水粒子在浅色卡片上要用深色才看得见，白色只用于云与雾 */
+        --fx-mist: rgba(120, 140, 160, 0.14);
+        --fx-line: rgba(72, 104, 148, 0.42);
+        /* 三层雨：浅底上必须用深蓝灰，远层最淡、近层最深才分得出前后 */
+        --rain-far: 168, 190, 214;
+        --rain-mid: 146, 176, 208;
+        --rain-near: 118, 152, 192;
+        --fx-line-soft: rgba(72, 104, 148, 0.30);
+        --fx-flake: rgba(88, 120, 164, 0.72);
+        --fx-cloud: rgba(255, 255, 255, 0.34);
+        /* 云团：受光面近白、背光面用冷灰蓝拉开体积；
+         浅色卡片上白 = 看不见，所以浅色主题用灰蓝当受光面、加深背光面 */
+        --cl-lit: 255, 255, 255;
+        --cl-shade: 176, 196, 224;
+        --cl-body: 248, 251, 255;
+        --cl-a: 1;
+        --fx-dust: rgba(150, 114, 62, 0.42);
+        --fx-dust-haze: rgba(176, 146, 100, 0.16);
+      }
+      html[data-theme="dark"] {
+        --bg-base: #0d1219;
+        --surface: rgba(255, 255, 255, 0.065);
+        --field: rgba(255, 255, 255, 0.075);
+        --text: #e9edf4;
+        --muted: #8f99ad;
+        --line: rgba(255, 255, 255, 0.1);
+        --line-strong: rgba(255, 255, 255, 0.16);
+        --accent: #5b8cff;
+        --ok: #2fc98d;
+        --warn: #f0a93c;
+        --bad: #ff6b6b;
+        --shadow-sm: 0 1px 2px rgba(0, 0, 0, 0.45), 0 12px 26px -16px rgba(0, 0, 0, 0.6);
+        --shadow-lg: 0 2px 8px rgba(0, 0, 0, 0.5), 0 26px 50px -24px rgba(0, 0, 0, 0.75);
+        --fx-mist: rgba(255, 255, 255, 0.08);
+        --fx-line: rgba(255, 255, 255, 0.22);
+        --rain-far: 190, 210, 245;
+        --rain-mid: 205, 222, 252;
+        --rain-near: 226, 238, 255;
+        --fx-line-soft: rgba(255, 255, 255, 0.15);
+        --fx-flake: rgba(255, 255, 255, 0.82);
+        --fx-cloud: rgba(255, 255, 255, 0.10);
+        --cl-lit: 152, 172, 204;
+        --cl-shade: 22, 30, 46;
+        --cl-body: 108, 130, 164;
+        --cl-a: 0.32;
+        --fx-dust: rgba(214, 176, 118, 0.34);
+        --fx-dust-haze: rgba(196, 158, 104, 0.10);
+      }
+      * { box-sizing: border-box; margin: 0; padding: 0; }
+      html, body { min-height: 100%; }
+      body {
+        padding: 30px 26px 72px;
+        background-color: var(--bg-base);
+        background-image:
+          linear-gradient(180deg, rgba(var(--sky), 0.11) 0%, rgba(var(--sky), 0.04) 34%, rgba(var(--sky), 0.012) 62%, transparent 100%),
+          radial-gradient(980px 560px at 8% -12%, rgba(var(--sky), 0.20), transparent 62%),
+          radial-gradient(760px 460px at 96% 0%, rgba(var(--sky), 0.12), transparent 64%);
+        background-attachment: fixed;
+        background-repeat: no-repeat;
+        color: var(--text);
+        font-family: "HarmonyOS Sans SC", "PingFang SC", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, "Segoe UI", "Hiragino Sans GB", sans-serif;
+        font-size: 14px;
+        line-height: 1.6;
+        -webkit-font-smoothing: antialiased;
+      }
+      /* 十一类天气各有自己的背景结构：晴/少云/晴间多云为角落或分区光晕，多云/阴为居中低垂云影，
+         雨为顶部压低的雨幕，雨夹雪为雨雪双层，雪偏冷白高光，雾/浓雾整页朦胧且浓度不同，浮尘为土黄斜铺 */
+      html[data-sky="clear"] body {
+        background-image:
+          linear-gradient(180deg, rgba(var(--sky), 0.12) 0%, rgba(var(--sky), 0.045) 34%, rgba(var(--sky), 0.012) 62%, transparent 100%),
+          radial-gradient(980px 560px at 8% -12%, rgba(var(--sky), 0.22), transparent 62%),
+          radial-gradient(760px 460px at 96% 0%, rgba(var(--sky), 0.13), transparent 64%);
+      }
+      html[data-sky="cloudy"] body {
+        background-image:
+          linear-gradient(180deg, rgba(var(--sky), 0.13) 0%, rgba(var(--sky), 0.05) 36%, rgba(var(--sky), 0.014) 64%, transparent 100%),
+          radial-gradient(1200px 600px at 50% -18%, rgba(var(--sky), 0.16), transparent 68%);
+      }
+      html[data-sky="overcast"] body {
+        background-image:
+          linear-gradient(180deg, rgba(var(--sky), 0.14) 0%, rgba(var(--sky), 0.06) 40%, rgba(var(--sky), 0.018) 70%, transparent 100%),
+          radial-gradient(1400px 700px at 50% -22%, rgba(var(--sky), 0.10), transparent 72%);
+      }
+      html[data-sky="rain"] body {
+        background-image:
+          linear-gradient(180deg, rgba(var(--sky), 0.13) 0%, rgba(var(--sky), 0.055) 30%, rgba(var(--sky), 0.018) 58%, transparent 100%),
+          radial-gradient(1100px 460px at 50% -14%, rgba(var(--sky), 0.18), transparent 66%);
+      }
+      html[data-sky="snow"] body {
+        background-image:
+          linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(var(--sky), 0.10) 26%, rgba(var(--sky), 0.03) 62%, transparent 100%),
+          radial-gradient(1000px 540px at 24% -10%, rgba(var(--sky), 0.18), transparent 66%),
+          radial-gradient(820px 480px at 88% 2%, rgba(255, 255, 255, 0.45), transparent 70%);
+      }
+      html[data-sky="fog"] body {
+        background-image:
+          linear-gradient(180deg, rgba(var(--sky), 0.13) 0%, rgba(var(--sky), 0.075) 45%, rgba(var(--sky), 0.035) 75%, rgba(var(--sky), 0.02) 100%),
+          radial-gradient(1600px 1000px at 50% -30%, rgba(var(--sky), 0.16), transparent 78%);
+      }
+      /* 少云：晴天骨架，只留左上一小片暖光，右上压一缕更淡的云 */
+      html[data-sky="few"] body {
+        background-image:
+          linear-gradient(180deg, rgba(var(--sky), 0.10) 0%, rgba(var(--sky), 0.035) 32%, rgba(var(--sky), 0.01) 60%, transparent 100%),
+          radial-gradient(720px 400px at 4% -14%, rgba(247, 152, 62, 0.10), transparent 66%),
+          radial-gradient(600px 280px at 92% -8%, rgba(255, 255, 255, 0.42), transparent 72%);
+      }
+      /* 晴间多云：左暖右冷横向分层，交界在中间偏左，读起来是"一半晴一半云" */
+      html[data-sky="partly"] body {
+        background-image:
+          linear-gradient(180deg, rgba(var(--sky), 0.11) 0%, rgba(var(--sky), 0.04) 34%, rgba(var(--sky), 0.012) 62%, transparent 100%),
+          radial-gradient(680px 400px at 2% -12%, rgba(247, 152, 62, 0.19), transparent 64%),
+          radial-gradient(880px 440px at 84% -16%, rgba(148, 163, 184, 0.26), transparent 68%);
+      }
+      /* 雨夹雪：雨那套低垂云影 + 雪那套高位冷白，两样同时在 */
+      html[data-sky="sleet"] body {
+        background-image:
+          linear-gradient(180deg, rgba(var(--sky), 0.13) 0%, rgba(var(--sky), 0.055) 30%, rgba(var(--sky), 0.02) 60%, transparent 100%),
+          radial-gradient(980px 430px at 44% -16%, rgba(var(--sky), 0.20), transparent 68%),
+          radial-gradient(740px 400px at 90% 0%, rgba(255, 255, 255, 0.30), transparent 72%);
+      }
+      /* 浓雾：铺满到页底都不散，顶部再压一层白纱，比普通雾更"闷" */
+      html[data-sky="densefog"] body {
+        background-image:
+          linear-gradient(180deg, rgba(255, 255, 255, 0.45) 0%, rgba(var(--sky), 0.16) 30%, rgba(var(--sky), 0.09) 62%, rgba(var(--sky), 0.05) 100%),
+          radial-gradient(1800px 1100px at 50% -26%, rgba(var(--sky), 0.18), transparent 80%);
+      }
+      /* 浮尘：土黄斜向薄层，浓度压在右侧，像被风从一边推过来 */
+      html[data-sky="dust"] body {
+        background-image:
+          linear-gradient(165deg, rgba(var(--sky), 0.15) 0%, rgba(var(--sky), 0.07) 42%, rgba(var(--sky), 0.025) 78%, transparent 100%),
+          radial-gradient(1180px 600px at 88% -14%, rgba(var(--sky), 0.20), transparent 72%);
+      }
+      /* 深色统一压暗，必须排在上面十一条之后才能覆盖 */
+      html[data-theme="dark"] body {
+        background-image:
+          linear-gradient(180deg, rgba(var(--sky), 0.09) 0%, rgba(var(--sky), 0.03) 34%, transparent 66%),
+          radial-gradient(1100px 600px at 50% -16%, rgba(var(--sky), 0.12), transparent 70%);
+      }
+      .wrap { max-width: 1080px; margin: 0 auto; }
+      .brand {
+        display: flex; align-items: center; gap: 8px;
+        font-size: 12px; color: var(--muted); letter-spacing: 0.06em;
+        margin-bottom: 14px; padding-left: 4px;
+      }
+      .brand i {
+        width: 6px; height: 6px; border-radius: 50%;
+        background: rgb(var(--sky));
+        box-shadow: 0 0 0 4px rgba(var(--sky), 0.18);
+        display: inline-block;
+      }
+      /* 有预警时用预警条顶掉品牌行，品牌行不再占位 */
+      .wrap.has-alerts .brand { display: none; }
+
+      /* 天气预警条：只在有生效预警时占位，按四色等级区分轻重 */
+      .alerts { display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px; }
+      .alerts[hidden] { display: none; }
+      @keyframes alert-drop {
+        from { opacity: 0; transform: translateY(-28px) scale(0.985); }
+        to { opacity: 1; transform: translateY(0) scale(1); }
+      }
+      .alert {
+        animation: alert-drop 0.46s cubic-bezier(0.22, 1, 0.36, 1) both;
+      }
+      .alert:nth-child(2) { animation-delay: 0.08s; }
+      .alert:nth-child(3), .alert:nth-child(n+4) { animation-delay: 0.16s; }
+      .alert {
+        --alert-c: #64748b;
+        --alert-bg: rgba(100, 116, 139, 0.08);
+        position: relative;
+        display: flex;
+        align-items: flex-start;
+        gap: 10px;
+        padding: 11px 16px 11px 18px;
+        border-radius: 14px;
+        border: 1px solid rgba(100, 116, 139, 0.22);
+        background: var(--surface);
+        background-image: linear-gradient(90deg, var(--alert-bg), transparent 78%);
+        box-shadow: var(--shadow-sm);
+        overflow: hidden;
+      }
+      .alert::before {
+        content: "";
+        position: absolute;
+        left: 0; top: 0; bottom: 0;
+        width: 3px;
+        background: var(--alert-c);
+      }
+      .alert[data-k="blue"] {
+        --alert-c: #2563eb; --alert-bg: rgba(37, 99, 235, 0.09);
+        border-color: rgba(37, 99, 235, 0.22);
+      }
+      .alert[data-k="yellow"] {
+        --alert-c: #b7791f; --alert-bg: rgba(183, 121, 31, 0.11);
+        border-color: rgba(183, 121, 31, 0.26);
+      }
+      .alert[data-k="orange"] {
+        --alert-c: #c2410c; --alert-bg: rgba(194, 65, 12, 0.11);
+        border-color: rgba(194, 65, 12, 0.26);
+      }
+      .alert[data-k="red"] {
+        --alert-c: #b91c1c; --alert-bg: rgba(185, 28, 28, 0.10);
+        border-color: rgba(185, 28, 28, 0.26);
+      }
+      html[data-theme="dark"] .alert { background: rgba(255, 255, 255, 0.05); }
+      html[data-theme="dark"] .alert[data-k="blue"] {
+        --alert-c: #7ba7ff; --alert-bg: rgba(37, 99, 235, 0.26);
+        border-color: rgba(123, 167, 255, 0.30);
+      }
+      html[data-theme="dark"] .alert[data-k="yellow"] {
+        --alert-c: #f0c060; --alert-bg: rgba(183, 121, 31, 0.26);
+        border-color: rgba(240, 192, 96, 0.30);
+      }
+      html[data-theme="dark"] .alert[data-k="orange"] {
+        --alert-c: #ff9a5c; --alert-bg: rgba(194, 65, 12, 0.30);
+        border-color: rgba(255, 154, 92, 0.32);
+      }
+      html[data-theme="dark"] .alert[data-k="red"] {
+        --alert-c: #ff7b7b; --alert-bg: rgba(185, 28, 28, 0.30);
+        border-color: rgba(255, 123, 123, 0.32);
+      }
+      .alert-dot {
+        flex: 0 0 auto;
+        width: 7px; height: 7px;
+        margin-top: 6px;
+        border-radius: 50%;
+        background: var(--alert-c);
+        box-shadow: 0 0 0 4px var(--alert-bg);
+      }
+      .alert-body { min-width: 0; flex: 1 1 auto; }
+      .alert-line { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; }
+      .alert-line b { font-size: 13.5px; font-weight: 600; color: var(--alert-c); }
+      .alert-meta { font-size: 12px; color: var(--muted); }
+      .alert-text {
+        margin-top: 3px;
+        font-size: 12.5px;
+        line-height: 1.55;
+        color: var(--text);
+        opacity: 0.72;
+        display: -webkit-box;
+        -webkit-line-clamp: 2;
+        -webkit-box-orient: vertical;
+        overflow: hidden;
+      }
+      .card {
+        background: var(--surface);
+        border: 1px solid rgba(var(--sky), 0.12);
+        border-radius: var(--radius);
+        box-shadow: var(--shadow-sm);
+        backdrop-filter: blur(16px) saturate(140%);
+        -webkit-backdrop-filter: blur(16px) saturate(140%);
+        transition: transform 0.28s cubic-bezier(0.4, 0, 0.2, 1), box-shadow 0.28s, border-color 0.28s;
+      }
+      .hero {
+        position: relative;
+        overflow: hidden;
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) 316px;
+        gap: 32px;
+        align-items: center;
+        padding: 28px 34px;
+        border-radius: 24px;
+        background-image: linear-gradient(135deg, rgba(var(--sky), 0.1), rgba(var(--sky), 0.02) 58%, transparent);
+        box-shadow: var(--shadow-lg);
+        border-color: rgba(var(--sky), 0.2);
+        margin-bottom: 16px;
+      }
+      /* 天气动效层：只在 hero 卡片内，纯 transform/opacity，尊重系统减少动效设置 */
+      .hero > .fx { position: absolute; inset: 0; z-index: 0; pointer-events: none; }
+      /* The weather clock samples these animations at the same cadence as Canvas. */
+      .hero > .fx,
+      .hero > .fx::before,
+      .hero > .fx::after,
+      .hero > .fx *,
+      .hero > .fx *::before,
+      .hero > .fx *::after { animation-play-state: paused !important; }
+      html[data-weather-motion="off"] .hero > .fx,
+      html[data-weather-motion="off"] .hero > .fx::before,
+      html[data-weather-motion="off"] .hero > .fx::after,
+      html[data-weather-motion="off"] .hero > .fx * { animation-name: none !important; }
+      html[data-weather-motion="off"] .hero .fx > :is(.rain, .snowl) { display: none !important; }
+      html[data-weather-motion="off"]:is([data-sky="snow"], [data-sky="dust"], [data-rain-effect="thunder"]) .hero > .fx::before,
+      html[data-weather-motion="off"]:is([data-sky="snow"], [data-sky="dust"], [data-rain-effect="thunder"]) .hero > .fx::after { content: none; }
+      .hero > .fx::before, .hero > .fx::after { content: ""; position: absolute; }
+      .hero > div:not(.fx) { position: relative; z-index: 1; }
+
+      /* 晴天：不画光线。用强对比渐变 + 顶边高光 + 暖色边框光晕传达"明亮通透"；
+         呼吸只挂在 .fx 这层背景上，卡片文字和右侧两张小卡不跟着明暗 */
+      html[data-sky="clear"] .hero {
+        background-image: none;
+        box-shadow:
+          var(--shadow-lg),
+          inset 0 1px 0 0 rgba(255, 255, 255, 0.4),
+          0 0 0 1px rgba(var(--sky), 0.3),
+          0 2px 16px -4px rgba(var(--sky), 0.5);
+      }
+      html[data-sky="clear"] .hero > .fx {
+        background-image: linear-gradient(135deg,
+          rgba(var(--sky), 0.36),
+          rgba(var(--sky), 0.28) 42%,
+          rgba(var(--sky), 0.09) 78%,
+          transparent);
+        animation: sunny-glow 8s ease-in-out infinite;
+      }
+      html[data-theme="dark"][data-sky="clear"] body {
+        background-image: none;
+      }
+      html[data-theme="dark"][data-sky="clear"] .hero {
+        background-color: #373634;
+        background-image: none;
+        border-color: rgba(222, 179, 93, 0.42);
+        box-shadow: var(--shadow-lg);
+      }
+      html[data-theme="dark"][data-sky="clear"] .hero > .fx {
+        background-image: none;
+        animation: none;
+      }
+      html[data-theme="dark"][data-sky="clear"] .hero .chip {
+        background: var(--field);
+        border-color: var(--line);
+      }
+      /* 金色（亮）停留约 40% 周期，橙色（暗）只在首尾一瞬间 */
+      @keyframes sunny-glow {
+        0% { filter: brightness(1) saturate(1); }
+        26%, 66% { filter: brightness(1.08) saturate(1.12); }
+        100% { filter: brightness(1) saturate(1); }
+      }
+
+      /* ===== 云系：少云 / 晴间多云 → 多云 → 阴 =====
+         云从无到满是同一件事的五个进度，所以这里是一条连续的阶梯：
+         ① 颜色一路从暖到冷（cream → neutral → blue-grey），
+         ② 覆盖强度一路加深（0.28 → 0.44 → 0.66 → 0.72），
+         ③ 云的数量、大小、清晰度同步跟着涨（见下面的 clouds 规则）。
+         早先 few/partly 共用一套 0.28 的淡色、cloudy 却跳到 0.80，
+         中间断了一档，所以看上去「不像一个系列」。 */
+      html[data-sky="few"] .hero {
+        background-image: linear-gradient(135deg,
+          rgba(var(--sky), 0.52),
+          rgba(var(--sky), 0.38) 48%,
+          rgba(var(--sky), 0.18));
+        box-shadow:
+          var(--shadow-lg),
+          inset 0 1px 0 0 rgba(255, 255, 255, 0.26),
+          0 0 0 1px rgba(var(--sky), 0.2);
+      }
+      html[data-sky="partly"] .hero {
+        background-image: linear-gradient(135deg,
+          rgba(var(--sky), 0.62),
+          rgba(var(--sky), 0.48) 48%,
+          rgba(var(--sky), 0.26));
+        box-shadow:
+          var(--shadow-lg),
+          inset 0 1px 0 0 rgba(255, 255, 255, 0.2),
+          0 0 0 1px rgba(var(--sky), 0.18);
+      }
+      html[data-sky="cloudy"] .hero {
+        background-image: linear-gradient(135deg,
+          rgba(var(--sky), 0.66),
+          rgba(var(--sky), 0.54) 50%,
+          rgba(var(--sky), 0.32));
+        box-shadow: var(--shadow-lg), inset 0 1px 0 0 rgba(255, 255, 255, 0.12);
+      }
+      /* 阴天不是「更大的多云」，是没有形状的一整片灰：
+         覆盖强度比多云再高一档（0.74），但把云的形状抹掉 */
+      html[data-sky="overcast"] .hero {
+        background-image: linear-gradient(135deg,
+          rgba(var(--sky), 0.74),
+          rgba(var(--sky), 0.62) 48%,
+          rgba(var(--sky), 0.44));
+        box-shadow: var(--shadow-lg), inset 0 1px 0 0 rgba(255, 255, 255, 0.10);
+      }
+      html[data-sky="overcast"] .fx > .clouds > .cl { display: none; }
+      html[data-sky="overcast"] .fx > .clouds::before {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background:
+          radial-gradient(ellipse 75% 74% at 28% 0%, rgba(var(--cl-lit), 0.30), transparent 78%),
+          radial-gradient(ellipse 78% 60% at 84% 14%, rgba(var(--cl-lit), 0.20), transparent 80%),
+          linear-gradient(168deg, rgba(var(--cl-shade), 0.16), transparent 59%);
+      }
+      html[data-theme="dark"][data-sky="overcast"] .fx > .clouds::before { opacity: 0.42; }
+
+      /* ===== 体积感云层 =====
+         不是两团静态径向渐变——那看着像卡片上贴了两个圆。
+         每个云团是一个椭圆 + 两个错位的云瓣（::before/::after），
+         叠加「顶部受光 / 底部背光」两层径向渐变做出体积，
+         整层再统一模糊一次把边缘化开，然后各自按不同周期缓慢漂移。
+         越往后的云团越大越慢，形成远近层次。 */
+      /* 容器与卡片严格对齐：不可以外扩。
+         外扩会让所有 top/bottom 百分比整体偏移，云被卡片顶边切掉一半，
+         读出来就是一坨白斑——这一条踩过坑，别再改回 inset:-14%。 */
+      .fx > .clouds {
+        position: absolute;
+        inset: 0;
+        display: none;
+        pointer-events: none;
+      }
+      html[data-sky="few"] .fx > .clouds,
+      html[data-sky="partly"] .fx > .clouds,
+      html[data-sky="cloudy"] .fx > .clouds,
+      html[data-sky="overcast"] .fx > .clouds { display: block; }
+      /* 用留白与遮盖范围区分云量；少云和晴间多云保留天空间隙。 */
+      html[data-sky="few"] .fx > .clouds { --cl-s: 0.72; --cl-bl: 4.6px; --cl-cover: 0.72; }
+      html[data-sky="partly"] .fx > .clouds { --cl-s: 0.80; --cl-bl: 4.9px; --cl-cover: 0.80; }
+      html[data-sky="cloudy"] .fx > .clouds { --cl-bl: 5.6px; --cl-cover: 0.88; }
+      html[data-sky="few"] .fx > .clouds > .cl[data-k="1"] { top: 4%; left: 29%; --cl-drift: 11%; }
+      html[data-sky="partly"] .fx > .clouds > .cl[data-k="1"] { top: -9%; left: 11%; }
+      html[data-sky="partly"] .fx > .clouds > .cl[data-k="2"] { top: 9%; left: 49%; --cl-o: 0.64; }
+      html[data-sky="partly"] .fx > .clouds > .cl[data-k="4"] { top: -12%; right: -4%; }
+      /* 深色底上云的亮度对比更强，边缘一清楚就像贴片，
+         所以同样的档位在深色下多糊 2px */
+      html[data-theme="dark"][data-sky="few"]      .fx > .clouds { --cl-bl: 6.2px; }
+      html[data-theme="dark"][data-sky="partly"]   .fx > .clouds { --cl-bl: 6.4px; }
+      html[data-theme="dark"][data-sky="cloudy"]   .fx > .clouds { --cl-bl: 6.6px; }
+      html[data-theme="dark"][data-sky="overcast"] .fx > .clouds { --cl-bl: 9px; }
+      /* 数量：少云一朵、晴间多云三朵、多云五朵、阴只剩两团大的 */
+      html[data-sky="few"] .fx > .clouds > .cl[data-k="2"],
+      html[data-sky="few"] .fx > .clouds > .cl[data-k="3"],
+      html[data-sky="few"] .fx > .clouds > .cl[data-k="4"],
+      html[data-sky="few"] .fx > .clouds > .cl[data-k="5"],
+      html[data-sky="partly"] .fx > .clouds > .cl[data-k="3"],
+      html[data-sky="partly"] .fx > .clouds > .cl[data-k="5"] {
+        display: none;
+      }
+      /* 一个云团 = 横向排开的一组圆形云瓣。用 aspect-ratio 锁比例，
+         这样宽度定了高度就跟着定，不会随容器高度被拉成竖条。 */
+      .fx > .clouds > .cl {
+        position: absolute;
+        /* 宽度 = 该团的基准宽 × 当前云量档的缩放：少云的云真的是小的，
+           不是同一朵云调淡 */
+        width: calc(var(--cw, 34%) * var(--cl-s, 1));
+        aspect-ratio: var(--car, 2.1);
+        /* One lighting gradient covers the entire silhouette; lobes only shape its mask. */
+        background: linear-gradient(166deg,
+          rgb(var(--cl-lit)) 7%,
+          rgb(var(--cl-body)) 56%,
+          rgba(var(--cl-shade), 0.50) 88%,
+          rgba(var(--cl-shade), 0.10) 100%);
+        mask-image:
+          radial-gradient(ellipse 46% 36% at 47% 59%, #000 57%, transparent 100%),
+          radial-gradient(ellipse 24% 41% at var(--cl-peak, 36%) 47%, #000 51%, transparent 100%),
+          radial-gradient(ellipse 19% 34% at 66% 54%, #000 48%, transparent 100%),
+          radial-gradient(ellipse 19% 22% at 78% 63%, #000 42%, transparent 100%);
+        filter: blur(var(--cl-bl, 4.6px));
+        opacity: calc(var(--cl-a, 1) * var(--cl-o, 1) * var(--cl-cover, 1));
+        animation: cloud-float var(--cd, 34s) ease-in-out infinite alternate;
+        animation-delay: var(--cdl, 0s);
+      }
+
+      .fx > .clouds > .cl[data-k="1"] {
+        --cw: 46%; --car: 4.2; top: -9%; left: 0%; --cd: 52s; --cl-o: 0.92;
+      }
+      .fx > .clouds > .cl[data-k="2"] {
+        --cw: 42%; --car: 5; top: -10%; left: 33%; --cd: 34s; --cdl: -11s; --cl-o: 0.88; --cl-peak: 43%;
+      }
+      .fx > .clouds > .cl[data-k="3"] {
+        --cw: 36%; --car: 4.6; top: 6%; left: 18%; --cd: 42s; --cdl: -6s; --cl-o: 0.64; --cl-peak: 30%;
+      }
+      .fx > .clouds > .cl[data-k="4"] {
+        --cw: 34%; --car: 5; top: -7%; right: 0%; --cd: 29s; --cdl: -3s; --cl-o: 0.86; --cl-peak: 47%;
+      }
+      .fx > .clouds > .cl[data-k="5"] {
+        --cw: 40%; --car: 6; bottom: -10%; right: 2%; --cd: 37s; --cdl: -16s; --cl-o: 0.42;
+      }
+      @keyframes cloud-float {
+        from { transform: translate3d(calc(-1 * var(--cl-drift, 7%)), 1.5%, 0); }
+        to   { transform: translate3d(var(--cl-drift, 7%), -2.5%, 0); }
+      }
+
+      /* 明暗呼吸同样只作用在背景层，文字与右侧小卡不跟着闪 */
+      html[data-sky="overcast"] .hero > .fx {
+        animation: overcast-pulse 12s ease-in-out infinite;
+      }
+      @keyframes overcast-pulse {
+        0%, 100% { filter: brightness(0.96); }
+        50% { filter: brightness(1.02); }
+      }
+
+      /* ===== 雨：竖直雨丝，用 data-rain 分档 =====
+         90deg 的线完全竖直，纵向平移在视觉上没有位移，因此线取 100deg；
+         元素高度放到 3 倍，保证位移全程都有雨丝覆盖。
+         颜色走 --fx-line：浅色底必须用深蓝灰，白色在浅底上等于没画 */
+      html[data-sky="rain"] .hero {
+        --rain-bg: 56, 132, 255;
+        --rain-bg-start: 0.26;
+        --rain-bg-mid: 0.15;
+        --rain-bg-end: 0.06;
+        background-image: linear-gradient(135deg,
+          rgba(var(--rain-bg), var(--rain-bg-start)),
+          rgba(var(--rain-bg), var(--rain-bg-mid)) 50%,
+          rgba(var(--rain-bg), var(--rain-bg-end)));
+        box-shadow:
+          var(--shadow-lg),
+          inset 0 -1px 0 0 rgba(255, 255, 255, 0.04);
+      }
+      html[data-sky="rain"][data-rain="moderate"] .hero {
+        --rain-bg: 48, 112, 215;
+        --rain-bg-start: 0.32; --rain-bg-mid: 0.22; --rain-bg-end: 0.12;
+      }
+      html[data-sky="rain"][data-rain="heavy"] .hero {
+        --rain-bg: 39, 91, 180;
+        --rain-bg-start: 0.39; --rain-bg-mid: 0.30; --rain-bg-end: 0.19;
+      }
+      html[data-sky="rain"][data-rain="storm"] .hero {
+        --rain-bg: 30, 68, 140;
+        --rain-bg-start: 0.47; --rain-bg-mid: 0.39; --rain-bg-end: 0.28;
+      }
+      html[data-sky="rain"][data-rain-effect="thunder"] .hero {
+        --rain-bg: 81, 87, 178;
+        --rain-bg-start: 0.46; --rain-bg-mid: 0.34; --rain-bg-end: 0.22;
+      }
+      html[data-sky="rain"]:is([data-rain-effect="thunder"], [data-freezing-rain]) .hero {
+        --rain-far: 255, 255, 255;
+        --rain-mid: 255, 255, 255;
+        --rain-near: 255, 255, 255;
+      }
+      /* Canvas 不可用时，保留局部电光。 */
+      html[data-rain-effect="thunder"] .hero:where(:not(:has(.rain.is-canvas))) > .fx::after {
+        inset: 0;
+        opacity: 0;
+        background: radial-gradient(ellipse 58% 70% at 74% 0%, #fff, transparent 76%);
+        animation: thunder-glow 12s linear infinite;
+      }
+      @keyframes thunder-glow {
+        0%, 15%, 20%, 100% { opacity: 0; }
+        16% { opacity: 0.30; }
+      }
+      /* Canvas 不可用时，保留阵雨的起落。 */
+      html[data-rain-effect="shower"] { --rain-burst-min: 0.18; }
+      html[data-rain-effect="thunder"] { --rain-burst-min: 0.53; }
+      html:is([data-rain-effect="shower"], [data-rain-effect="thunder"]) .fx > .rain:not(.is-canvas) > .rl {
+        animation: rain-burst 10s ease-in-out infinite;
+      }
+      @keyframes rain-burst {
+        0%, 4%, 78%, 100% { opacity: var(--rain-burst-min); }
+        20%, 44% { opacity: 1; }
+      }
+      /* ===== 雨：每根雨柱一个元素，相位、长度、速度各自独立 =====
+         mask 只看 y，同一层里所有线在任何高度上的透明度完全相同，所以断点必然对齐。
+         把相位下放到每根柱子上（--len / --dur / --delay），才能把那种整齐感散掉。 */
+      .fx > .rain {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+        pointer-events: none;
+        contain: paint;
+        /* 倾斜交给每根雨柱自己的 --tilt，容器只做等比放大，
+           这样下面的 mask 边界仍是水平的，能精确对齐卡片的下 1/5 */
+        transform: scale(1.3);
+        transform-origin: 50% 50%;
+        display: none;
+        /* 缩放 1.3 后容器视觉范围是卡片的 -15%~115%，卡片百分比 = -15 + p*130。
+           所以 p=0.823 → 卡片 92%，p=0.885 → 卡片 100%：
+           雨滴的头部在卡片 92% 之前保持锐利，只在最下面 8% 里淡出，
+           不会在半空就变虚。 */
+        -webkit-mask-image: linear-gradient(to bottom, #000 0 82.3%, transparent 88.5%);
+        mask-image: linear-gradient(to bottom, #000 0 82.3%, transparent 88.5%);
+      }
+      html[data-sky="rain"] .fx > .rain,
+      html[data-sky="sleet"] .fx > .rain { display: block; }
+      .fx > .rain > canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+      html[data-sky="snow"] .fx > .rain.is-canvas { display: block; }
+      html[data-sky="snow"][data-snow-canvas="true"] .hero > .fx::before,
+      html[data-sky="snow"][data-snow-canvas="true"] .hero > .fx::after { content: none; }
+      html[data-snow-canvas="true"][data-snow="shower"] .hero > .fx { animation: none; }
+      .fx > .rain.is-canvas > .rl { display: none; }
+      .fx > .rain.is-cropped {
+        transform: none;
+        -webkit-mask-image: linear-gradient(to bottom, #000 0 91.99%, transparent 100.05%);
+        mask-image: linear-gradient(to bottom, #000 0 91.99%, transparent 100.05%);
+      }
+      /* 三层视差容器：远层细密慢、中层居中、近层粗亮快 */
+      .fx > .rain > .rl { position: absolute; inset: 0; }
+      .fx > .rain > .rl[data-l="far"] { --rain-rgb: var(--rain-far); --rep: 3; }
+      .fx > .rain > .rl[data-l="mid"] { --rain-rgb: var(--rain-mid); --rep: 3; }
+      .fx > .rain > .rl[data-l="near"] { --rain-rgb: var(--rain-near); --rep: 3; }
+      /* 每根雨柱 = 一条完整雨滴（尾部渐亮、头部硬切）。
+         要点一：mask 是周期性拖尾图案，mask-size 周期严格等于位移量，
+                 一个周期位移刚好滑过一整格，循环无缝、不跳帧。
+         要点二：元素高度 = 卡片高 + 2 个周期，向上探出 1 个周期，
+                 任意时刻卡片都被完整覆盖，不会平移时漏出底部空白。
+         要点三：头部用 #000 96%→100% 硬切，不是透明淡出——雨滴的头是最亮
+                 最锐利的一端，头变虚就会整条线「凭空消融」。
+         要点五：--rep 只把纵向周期放大，让一根柱子里同时只挂 1~2 滴，
+                 不再是「一滴接着一滴」的等距排队；位移、元素高度、时长
+                 三处必须跟着乘同一个 --rep，线速度才不变。
+         要点四：--lk/--wk/--tk/--o/--spd-k 是四档雨的「性格旋钮」，
+                 分别缩放周期长度、线宽、倾角、浓淡、速度。
+                 长度必须同时进 mask-size、位移量和元素高度，否则循环会跳帧；
+                 时长也要乘 --lk，否则长雨丝的线速度就变了。 */
+      .fx > .rain > .rl > i {
+        position: absolute;
+        top: calc(-1 * var(--len) * var(--lk, 1) * var(--rep, 1));
+        left: var(--x);
+        width: calc(var(--w, 1px) * var(--wk, 1));
+        height: calc(100% + 2 * var(--len) * var(--lk, 1) * var(--rep, 1));
+        --rain-alpha: clamp(0, calc(var(--a) * var(--o, 1)), 1);
+        /* Bake each column's mask and opacity into its background alpha. */
+        background-image: linear-gradient(to bottom,
+          rgba(var(--rain-rgb), 0) 0% calc(100% - 70% / var(--rep, 1)),
+          rgba(var(--rain-rgb), calc(0.04 * var(--rain-alpha))) calc(100% - 58% / var(--rep, 1)),
+          rgba(var(--rain-rgb), calc(0.22 * var(--rain-alpha))) calc(100% - 34% / var(--rep, 1)),
+          rgba(var(--rain-rgb), calc(0.62 * var(--rain-alpha))) calc(100% - 12% / var(--rep, 1)),
+          rgba(var(--rain-rgb), var(--rain-alpha)) calc(100% - 4% / var(--rep, 1)) 100%);
+        background-size: 100% calc(var(--len) * var(--lk, 1) * var(--rep, 1));
+        background-repeat: repeat-y;
+        animation: rain-drop calc(var(--dur) * var(--lk, 1) * var(--rep, 1) / var(--spd-k, 1)) linear infinite;
+        animation-delay: var(--delay);
+      }
+      @keyframes rain-drop {
+        /* 先转再平移：位移落在雨柱自己的轴上，雨滴是沿着雨丝方向往下落的。
+           反过来写（先 translateY 再 rotate）位移就固定成竖直，斜线竖着平移会
+           被眼睛读成横向滑动，看起来像雨丝在往右飘。
+           位移量必须严格等于 mask 周期，多一像素就会周期性跳一下。 */
+        from {
+          transform: rotate(calc(var(--tilt, 0deg) * var(--tk, 1)))
+                     translateY(calc(-1 * var(--len) * var(--lk, 1) * var(--rep, 1)));
+        }
+        to {
+          transform: rotate(calc(var(--tilt, 0deg) * var(--tk, 1))) translateY(0);
+        }
+      }
+      /* 四档不是「同样的雨，只是越下越多」，而是四种雨的性格：
+         小雨  短、细、近乎竖直、淡、慢——毛毛雨，飘着落；
+         中雨  标准体型，速度回到 80~110px/s 的老基准；
+         大雨  雨丝拉长拉粗，风把整片雨压斜；
+         暴雨  最长最粗最斜，密度、速度、浓度一起顶上去。
+         密度仍用 nth-child 截断控制，其余四个维度共同决定观感。 */
+      html[data-rain="light"] .fx > .rain > .rl > i {
+        --lk: 0.65; --wk: 0.86; --tk: 0.78; --o: 0.60; --spd-k: 0.85;
+      }
+      html[data-rain="moderate"] .fx > .rain > .rl > i {
+        --lk: 0.86; --wk: 0.92;
+      }
+      html[data-rain="heavy"] .fx > .rain > .rl > i {
+        --lk: 1.18; --wk: 1.25; --tk: 1.12; --o: 1; --spd-k: 1.25;
+      }
+      html[data-rain="storm"] .fx > .rain > .rl > i {
+        --lk: 1.45; --wk: 1.5; --tk: 1.25; --o: 1.08; --spd-k: 1.55;
+      }
+      /* 密度：每根柱子是周期性拖尾，一根柱子同时能看到 2~4 滴，
+         所以列数要比「一滴一个元素」的时代少得多，否则整片糊成墙。 */
+      html[data-rain="light"] .fx > .rain > .rl[data-l="far"] > i:nth-child(n+97),
+      html[data-rain="light"] .fx > .rain > .rl[data-l="mid"] > i:nth-child(n+67),
+      html[data-rain="light"] .fx > .rain > .rl[data-l="near"] > i:nth-child(n+21) {
+        display: none;
+      }
+      html[data-rain="moderate"] .fx > .rain > .rl[data-l="far"] > i:nth-child(n+145),
+      html[data-rain="moderate"] .fx > .rain > .rl[data-l="mid"] > i:nth-child(n+97),
+      html[data-rain="moderate"] .fx > .rain > .rl[data-l="near"] > i:nth-child(n+64) {
+        display: none;
+      }
+      html[data-rain="heavy"] .fx > .rain > .rl[data-l="far"] > i:nth-child(n+217),
+      html[data-rain="heavy"] .fx > .rain > .rl[data-l="mid"] > i:nth-child(n+145),
+      html[data-rain="heavy"] .fx > .rain > .rl[data-l="near"] > i:nth-child(n+97) {
+        display: none;
+      }
+      /* ===== 雨夹雪：雨用与中雨相同的三层雨柱，再叠一层斜向飘落的小雪点 ===== */
+      html[data-sky="sleet"] .hero {
+        background-image: linear-gradient(135deg,
+          rgba(var(--sky), 0.24),
+          rgba(var(--sky), 0.14) 50%,
+          rgba(var(--sky), 0.05));
+        box-shadow: var(--shadow-lg);
+      }
+      /* 雪点不能靠背景平铺：只要平铺，重复周期就会被眼睛抓出来，
+         无论把图案画得多不规则，整片看过去仍是一张网。
+         所以每颗雪花是一个独立元素，位置/大小/速度/横漂各自随机，
+         周期各不相同，宏观分布自然就不均匀了。 */
+      .fx > .snowl {
+        position: absolute;
+        inset: -8% 0;
+        display: none;
+        contain: paint;
+        pointer-events: none;
+      }
+      html[data-sky="sleet"] .fx > .snowl { display: block; }
+      .fx > .snowl > i {
+        position: absolute;
+        left: var(--x, 0%);
+        top: 0;
+        width: var(--s, 2px);
+        height: var(--s, 2px);
+        border-radius: 50%;
+        background: var(--fx-flake);
+        opacity: var(--o, 0.7);
+        animation: flake-fall var(--dur, 9s) linear infinite;
+        animation-delay: var(--delay, 0s);
+      }
+      @keyframes flake-fall {
+        0%   { transform: translate(0, -16px); opacity: 0; }
+        10%  { opacity: var(--o, 0.7); }
+        100% { transform: translate(var(--dx, 12px), 310px); opacity: var(--o, 0.7); }
+      }
+      @keyframes snow-drift {
+        from { transform: translate(var(--snow-x, 0px), calc(-1 * var(--snow-h))); }
+        to { transform: translate(0, 0); }
+      }
+
+      /* ===== 雪：大片慢速飘落，两层错开 ===== */
+      html[data-sky="snow"] .hero {
+        background-image: linear-gradient(135deg,
+          rgba(var(--sky), 0.28),
+          rgba(var(--sky), 0.16) 50%,
+          rgba(var(--sky), 0.06));
+        box-shadow:
+          var(--shadow-lg),
+          inset 0 1px 0 0 rgba(255, 255, 255, 0.1);
+      }
+      html[data-sky="snow"] .hero > .fx {
+        --snow-far-w: 340px; --snow-far-h: 260px; --snow-far-time: 14s; --snow-far-opacity: 0.80;
+        --snow-near-w: 300px; --snow-near-h: 230px; --snow-near-time: 11s; --snow-near-opacity: 0;
+        --snow-near-size: 5px;
+      }
+      html[data-snow="moderate"] .hero > .fx {
+        --snow-far-w: 280px; --snow-far-h: 210px; --snow-near-opacity: 0.42;
+      }
+      html:is([data-snow="heavy"], [data-snow="heavy-plus"]) .hero > .fx {
+        --snow-far-w: 220px; --snow-far-h: 155px; --snow-far-time: 10s;
+        --snow-near-w: 205px; --snow-near-h: 175px; --snow-near-size: 9px; --snow-near-opacity: 0.85;
+      }
+      html[data-snow="heavy-plus"] .hero > .fx {
+        --snow-far-w: 195px; --snow-far-h: 140px; --snow-far-time: 7.5s;
+        --snow-near-w: 185px; --snow-near-h: 155px; --snow-near-time: 8s;
+      }
+      html[data-snow="storm"] .hero > .fx {
+        --snow-far-w: 155px; --snow-far-h: 110px; --snow-far-time: 3.6s; --snow-far-opacity: 0.95;
+        --snow-near-w: 145px; --snow-near-h: 150px; --snow-near-size: 9px; --snow-near-opacity: 0.84;
+        --snow-near-time: 2.9s;
+        background: linear-gradient(115deg, rgba(219, 234, 249, 0.30), rgba(219, 234, 249, 0.06) 76%);
+      }
+      html[data-theme="dark"][data-snow="storm"] .hero > .fx {
+        background: linear-gradient(115deg, rgba(201, 224, 246, 0.18), transparent 78%);
+      }
+      html[data-snow="shower"] .hero > .fx {
+        --snow-far-w: 285px; --snow-far-h: 210px; --snow-near-opacity: 0.72;
+        animation: snow-shower 12s ease-in-out infinite;
+      }
+      @keyframes snow-shower {
+        0%, 100% { opacity: 0.24; }
+        40%, 64% { opacity: 1; }
+      }
+      html[data-sky="snow"] .hero > .fx::before {
+        --snow-h: var(--snow-far-h);
+        inset: 0 0 calc(-1 * var(--snow-h));
+        background:
+          radial-gradient(5px 5px at 18% 15%, var(--fx-flake), transparent 60%),
+          radial-gradient(4px 4px at 72% 25%, var(--fx-flake), transparent 60%),
+          radial-gradient(5.6px 5.6px at 38% 40%, var(--fx-flake), transparent 60%),
+          radial-gradient(4.4px 4.4px at 88% 55%, var(--fx-flake), transparent 60%),
+          radial-gradient(5.2px 5.2px at 52% 70%, var(--fx-flake), transparent 60%),
+          radial-gradient(4.2px 4.2px at 15% 85%, var(--fx-flake), transparent 60%);
+        background-size: var(--snow-far-w) var(--snow-h);
+        opacity: var(--snow-far-opacity);
+        animation: snow-drift var(--snow-far-time) linear infinite;
+      }
+      html[data-sky="snow"] .hero > .fx::after {
+        --snow-h: var(--snow-near-h);
+        inset: 0 0 calc(-1 * var(--snow-h));
+        background:
+          radial-gradient(var(--snow-near-size) var(--snow-near-size) at 62% 10%, var(--fx-flake), transparent 62%),
+          radial-gradient(var(--snow-near-size) var(--snow-near-size) at 28% 30%, var(--fx-flake), transparent 55%),
+          radial-gradient(var(--snow-near-size) var(--snow-near-size) at 82% 42%, var(--fx-flake), transparent 68%),
+          radial-gradient(var(--snow-near-size) var(--snow-near-size) at 45% 60%, var(--fx-flake), transparent 58%),
+          radial-gradient(var(--snow-near-size) var(--snow-near-size) at 10% 75%, var(--fx-flake), transparent 62%);
+        background-size: var(--snow-near-w) var(--snow-h);
+        opacity: var(--snow-near-opacity);
+        animation: snow-drift var(--snow-near-time) linear infinite;
+        animation-delay: -2s;
+      }
+      html[data-snow="storm"] .hero > .fx::before {
+        --snow-x: calc(-1 * var(--snow-far-w));
+        right: var(--snow-x);
+      }
+      html[data-snow="storm"] .hero > .fx::after {
+        --snow-x: calc(-1 * var(--snow-near-w));
+        right: var(--snow-x);
+      }
+
+      /* 雾团错开中心，并用径向渐变把边缘柔化到透明。 */
+      html[data-fog]:where(:not([data-fog="none"])) .hero {
+        --fog-tint: 116, 132, 149;
+        --fog-veil: 218, 226, 233;
+        --fog-fill: 0.09;
+        --fog-density: 0.40;
+        --fog-width: 1;
+        background-image: radial-gradient(ellipse at 42% 52%,
+          rgba(var(--sky), calc(var(--fog-fill) + 0.08)),
+          rgba(var(--sky), var(--fog-fill)) 68%, rgba(var(--sky), 0.04));
+      }
+      html[data-fog="thick"] .hero { --fog-fill: 0.14; --fog-density: 0.58; --fog-width: 1.10; }
+      html[data-fog="dense"] .hero { --fog-fill: 0.20; --fog-density: 0.77; --fog-width: 1.23; }
+      html[data-fog="extreme"] .hero { --fog-fill: 0.28; --fog-density: 0.93; --fog-width: 1.40; }
+      html[data-fog="haze"] .hero { --fog-tint: 140, 123, 102; --fog-veil: 230, 218, 199; --fog-density: 0.46; }
+      html[data-theme="dark"][data-fog]:where(:not([data-fog="none"])) .hero {
+        --fog-tint: 154, 173, 191;
+        --fog-veil: 126, 147, 165;
+        background-image: radial-gradient(ellipse at 42% 52%,
+          rgba(var(--sky), calc(var(--fog-fill) * 0.65)), rgba(var(--sky), 0.035));
+      }
+      html[data-theme="dark"][data-fog="haze"] .hero {
+        --fog-tint: 174, 155, 130;
+        --fog-veil: 145, 130, 111;
+      }
+      html[data-fog]:where(:not([data-fog="none"])) .hero > .fx::before,
+      html[data-fog]:where(:not([data-fog="none"])) .hero > .fx::after {
+        inset: -22% -16%;
+        opacity: var(--fog-density);
+        background-repeat: no-repeat;
+      }
+      html[data-fog]:where(:not([data-fog="none"])) .hero > .fx::before {
+        background-image:
+          radial-gradient(ellipse calc(47% * var(--fog-width)) 58% at 23% 65%,
+            rgba(var(--fog-tint), 0.49), rgba(var(--fog-tint), 0.18) 47%, transparent 88%),
+          radial-gradient(ellipse calc(44% * var(--fog-width)) 49% at 72% 37%,
+            rgba(var(--fog-tint), 0.41), rgba(var(--fog-tint), 0.14) 54%, transparent 95%);
+        animation: fog-drift 29s ease-in-out infinite alternate;
+      }
+      html[data-fog]:where(:not([data-fog="none"])) .hero > .fx::after {
+        background-image:
+          radial-gradient(ellipse calc(45% * var(--fog-width)) 49% at 54% 61%,
+            rgba(var(--fog-veil), 0.63), rgba(var(--fog-veil), 0.24) 52%, transparent 96%),
+          radial-gradient(ellipse calc(40% * var(--fog-width)) 43% at 88% 54%,
+            rgba(var(--fog-veil), 0.56), rgba(var(--fog-veil), 0.19) 47%, transparent 91%);
+        animation: fog-drift 37s ease-in-out infinite alternate-reverse;
+        animation-delay: -11s;
+      }
+      @keyframes fog-drift {
+        from { transform: translate(-6%, 2%) scale(1); }
+        to { transform: translate(6%, -3%) scale(1.06); }
+      }
+
+      /* 浮尘到强沙尘暴：底色逐档加深，近景沙粒比远景吹得更快。 */
+      html[data-sky="dust"] {
+        --dust-light-start: #f4e9d6;
+        --dust-light-end: #f9f4eb;
+        --dust-dark-start: #3f3930;
+        --dust-dark-end: #2b2721;
+        --dust-far-time: 13s;
+        --dust-near-time: 9s;
+        --dust-near-opacity: 0.22;
+      }
+      html[data-dust="blowing"] {
+        --dust-light-start: #ecdbb9;
+        --dust-light-end: #f7ebd4;
+        --dust-dark-start: #3b3123;
+        --dust-dark-end: #282119;
+        --dust-far-time: 8s;
+        --dust-near-time: 6s;
+        --dust-near-opacity: 0.36;
+      }
+      html[data-dust="dust"] {
+        --dust-light-start: #e2c598;
+        --dust-light-end: #f0dec0;
+        --dust-dark-start: #35291a;
+        --dust-dark-end: #251c13;
+        --dust-far-time: 5s;
+        --dust-near-time: 3.8s;
+        --dust-near-opacity: 0.50;
+      }
+      html[data-dust="storm"] {
+        --dust-light-start: #cfaa70;
+        --dust-light-end: #e6c896;
+        --dust-dark-start: #2f2113;
+        --dust-dark-end: #21180f;
+        --dust-far-time: 2.8s;
+        --dust-near-time: 2.2s;
+        --dust-near-opacity: 0.66;
+      }
+      html[data-dust="severe"] {
+        --dust-light-start: #bc8f51;
+        --dust-light-end: #d7b17c;
+        --dust-dark-start: #291a0d;
+        --dust-dark-end: #1b130b;
+        --dust-far-time: 1.7s;
+        --dust-near-time: 1.25s;
+        --dust-near-opacity: 0.80;
+      }
+      html[data-sky="dust"] .hero {
+        --dust-grain: 151, 90, 9;
+        --muted: #322719;
+        background-image: linear-gradient(135deg, var(--dust-light-start), var(--dust-light-end));
+      }
+      html[data-theme="dark"][data-sky="dust"] .hero {
+        --dust-grain: 248, 195, 95;
+        --muted: #b6aa98;
+        background-image: linear-gradient(135deg, var(--dust-dark-start), var(--dust-dark-end));
+      }
+      html[data-sky="dust"] .hero > .fx::before,
+      html[data-sky="dust"] .hero > .fx::after {
+        /* 向右多铺一格，动画也移动恰好一格，循环时不会露空或跳帧。 */
+        inset: 0 calc(-1 * var(--dust-tile-width)) 0 0;
+        background-size: var(--dust-tile-width) var(--dust-tile-height);
+        animation: dust-blow var(--dust-time) linear infinite;
+      }
+      html[data-sky="dust"] .hero > .fx::before {
+        --dust-tile-width: 280px;
+        --dust-tile-height: 173px;
+        --dust-time: var(--dust-far-time);
+        opacity: 0.55;
+        background-image:
+          radial-gradient(1.8px 1.3px at 8% 16%, rgb(var(--dust-grain)), transparent 96%),
+          radial-gradient(2.5px 1.4px at 32% 9%, rgb(var(--dust-grain)), transparent 90%),
+          radial-gradient(1.7px 1.3px at 64% 23%, rgb(var(--dust-grain)), transparent 96%),
+          radial-gradient(2.4px 1.6px at 86% 36%, rgb(var(--dust-grain)), transparent 95%),
+          radial-gradient(1.7px 1.2px at 19% 41%, rgb(var(--dust-grain)), transparent 92%),
+          radial-gradient(2.2px 1.5px at 45% 53%, rgb(var(--dust-grain)), transparent 94%),
+          radial-gradient(2.0px 1.2px at 73% 62%, rgb(var(--dust-grain)), transparent 91%),
+          radial-gradient(2.1px 1.5px at 11% 77%, rgb(var(--dust-grain)), transparent 95%),
+          radial-gradient(1.5px 1.2px at 57% 85%, rgb(var(--dust-grain)), transparent 93%),
+          radial-gradient(2.3px 1.4px at 93% 91%, rgb(var(--dust-grain)), transparent 94%);
+      }
+      html[data-sky="dust"] .hero > .fx::after {
+        --dust-tile-width: 347px;
+        --dust-tile-height: 211px;
+        --dust-time: var(--dust-near-time);
+        opacity: var(--dust-near-opacity);
+        background-image:
+          radial-gradient(3.8px 1.5px at 13% 26%, rgb(var(--dust-grain)), transparent 94%),
+          radial-gradient(3px 1.6px at 47% 18%, rgb(var(--dust-grain)), transparent 92%),
+          radial-gradient(4.3px 1.7px at 81% 39%, rgb(var(--dust-grain)), transparent 96%),
+          radial-gradient(3px 1.6px at 29% 53%, rgb(var(--dust-grain)), transparent 94%),
+          radial-gradient(3.6px 1.5px at 62% 66%, rgb(var(--dust-grain)), transparent 95%),
+          radial-gradient(3.4px 1.8px at 8% 83%, rgb(var(--dust-grain)), transparent 92%),
+          radial-gradient(4px 1.6px at 87% 89%, rgb(var(--dust-grain)), transparent 94%);
+      }
+      @keyframes dust-blow {
+        from { transform: translateX(calc(-1 * var(--dust-tile-width))); }
+        to { transform: translateX(0); }
+      }
+
+      /* 深色：同一套渐变按比例压，但仍守住「云越多、底色越亮越灰」的阶梯 */
+      html[data-theme="dark"][data-sky="few"] .hero {
+        background-image: linear-gradient(135deg,
+          rgba(var(--sky), 0.10),
+          rgba(var(--sky), 0.06) 48%,
+          rgba(var(--sky), 0.02));
+      }
+      html[data-theme="dark"][data-sky="partly"] .hero {
+        background-image: linear-gradient(135deg,
+          rgba(var(--sky), 0.12),
+          rgba(var(--sky), 0.075) 48%,
+          rgba(var(--sky), 0.035));
+      }
+      html[data-theme="dark"][data-sky="cloudy"] .hero {
+        background-image: linear-gradient(135deg,
+          rgba(var(--sky), 0.17),
+          rgba(var(--sky), 0.11) 52%,
+          rgba(var(--sky), 0.05));
+      }
+      html[data-theme="dark"][data-sky="overcast"] .hero {
+        background-image: linear-gradient(135deg,
+          rgba(var(--sky), 0.20),
+          rgba(var(--sky), 0.14) 50%,
+          rgba(var(--sky), 0.07));
+      }
+      html[data-theme="dark"][data-sky="rain"] .hero {
+        --rain-bg-start: 0.12;
+        --rain-bg-mid: 0.07;
+        --rain-bg-end: 0.03;
+      }
+      html[data-theme="dark"][data-sky="rain"][data-rain="moderate"] .hero { --rain-bg: 48, 108, 208; }
+      html[data-theme="dark"][data-sky="rain"][data-rain="heavy"] .hero { --rain-bg: 38, 83, 163; }
+      html[data-theme="dark"][data-sky="rain"][data-rain="storm"] .hero { --rain-bg: 28, 58, 114; }
+      html[data-theme="dark"][data-sky="rain"][data-rain-effect="thunder"] .hero {
+        --rain-bg: 79, 84, 170;
+        --rain-bg-start: 0.22; --rain-bg-mid: 0.14; --rain-bg-end: 0.07;
+      }
+      html[data-theme="dark"][data-sky="sleet"] .hero {
+        background-image: linear-gradient(135deg,
+          rgba(var(--sky), 0.12),
+          rgba(var(--sky), 0.07) 50%,
+          rgba(var(--sky), 0.03));
+      }
+      html[data-theme="dark"][data-sky="snow"] .hero {
+        background-image: linear-gradient(135deg,
+          rgba(var(--sky), 0.13),
+          rgba(var(--sky), 0.07) 50%,
+          rgba(var(--sky), 0.03));
+      }
+
+      /* 尊重系统减少动效设置 */
+      @media (prefers-reduced-motion: reduce) {
+        .hero > .fx,
+        .hero > .fx::before,
+        .hero > .fx::after {
+          animation: none !important;
+        }
+      }
+      .hero-city {
+        display: flex; align-items: center; gap: 9px;
+        font-size: 15px; font-weight: 600; letter-spacing: 0.01em;
+      }
+      .hero-city small { font-size: 11.5px; font-weight: 400; color: var(--muted); letter-spacing: 0.05em; }
+      .hero-main { display: flex; align-items: flex-start; gap: 16px; margin-top: 10px; }
+      .hero-temp {
+        display: flex; align-items: flex-start;
+        font-size: clamp(52px, 6.6vw, 72px);
+        font-weight: 600;
+        line-height: 1;
+        letter-spacing: -0.038em;
+        font-variant-numeric: tabular-nums;
+      }
+      .hero-temp .unit {
+        font-size: 0.3em; font-weight: 500; color: var(--muted);
+        margin-left: 1px; margin-top: 0.42em; letter-spacing: 0;
+      }
+      .hero-desc { padding-top: 18px; }
+      .hero-desc b { display: block; font-size: 20px; font-weight: 600; letter-spacing: 0.01em; }
+      .hero-desc span { font-size: 12.5px; color: var(--muted); }
+      /* 等待态：与整页 muted 灰一致，不再用正文黑 */
+      .hero-temp.is-idle {
+        color: var(--muted);
+        font-weight: 400;
+        letter-spacing: 0;
+        opacity: 0.5;
+      }
+      .hero-desc b.is-idle { color: var(--muted); font-weight: 500; opacity: 0.85; }
+      html[data-theme="dark"] .hero-temp.is-idle { opacity: 0.4; }
+      .chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; }
+      .chip {
+        display: inline-flex; align-items: baseline; gap: 5px;
+        padding: 6px 12px; border-radius: 999px;
+        background: rgba(var(--sky), 0.09);
+        border: 1px solid rgba(var(--sky), 0.14);
+        font-size: 12.5px;
+      }
+      .chip em { font-style: normal; color: var(--muted); font-size: 11.5px; }
+      .chip b { font-weight: 600; font-variant-numeric: tabular-nums; }
+      .hero-side { display: grid; gap: 12px; }
+      html[data-theme="dark"] .hero {
+        background-image: linear-gradient(135deg, rgba(var(--sky), 0.07), rgba(var(--sky), 0.015) 58%, transparent);
+      }
+      .mini {
+        background: var(--field);
+        border: 1px solid var(--line);
+        border-radius: 16px;
+        padding: 13px 16px;
+      }
+      html[data-theme="dark"] .mini { background: rgba(255, 255, 255, 0.065); }
+      .mini-label {
+        font-size: 11px; color: var(--muted); letter-spacing: 0.06em;
+        margin-bottom: 9px; display: flex; justify-content: space-between;
+      }
+      .badge {
+        display: inline-block; padding: 4px 10px; border-radius: 8px;
+        font-size: 12.5px; font-weight: 500;
+      }
+      .badge.ok { color: var(--ok); background: rgba(18, 160, 107, 0.12); }
+      .badge.warn { color: var(--warn); background: rgba(221, 138, 32, 0.13); }
+      .badge.bad { color: var(--bad); background: rgba(222, 74, 74, 0.12); }
+      .quota-row { display: flex; align-items: center; gap: 13px; }
+      .ring { width: 58px; height: 58px; flex: none; transform: rotate(-90deg); }
+      .ring circle { fill: none; stroke-width: 7; stroke-linecap: round; }
+      .ring-bg { stroke: var(--line-strong); opacity: 0.55; }
+      .ring-fg { stroke: rgb(var(--sky)); transition: stroke-dashoffset 0.9s cubic-bezier(0.4, 0, 0.2, 1); }
+      .quota-num { font-size: 15px; font-weight: 600; font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+      .quota-hint { font-size: 11.5px; color: var(--muted); margin-top: 1px; }
+      .section { padding: 24px 28px; margin-bottom: 16px; }
+      .settings-row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; margin-bottom: 16px; }
+      .settings-row > .section { min-width: 0; margin-bottom: 0; }
+      .settings-row .seg { display: flex; }
+      .settings-row .seg-btn { flex: 1; min-width: 0; padding-inline: 4px; overflow-wrap: anywhere; }
+      @media (max-width: 760px) { .settings-row { grid-template-columns: minmax(0, 1fr); } }
+      .section-title {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        font-size: 14px; font-weight: 600; letter-spacing: 0.01em;
+        margin-bottom: 20px;
+      }
+      .section-title small { font-size: 11.5px; font-weight: 400; color: var(--muted); }
+      .form-row { margin-bottom: 18px; }
+      .form-row:last-child { margin-bottom: 0; }
+      .form-label { display: block; font-size: 12px; font-weight: 500; color: var(--muted); margin-bottom: 7px; }
+      .inline { display: flex; gap: 10px; align-items: center; }
+      .inline .input { flex: 1; min-width: 0; }
+      .grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+      .input, .select {
+        width: 100%;
+        padding: 11px 13px;
+        font-size: 14px;
+        font-family: inherit;
+        color: var(--text);
+        background: var(--field);
+        border: 1px solid var(--line-strong);
+        border-radius: 11px;
+        transition: border-color 0.2s, box-shadow 0.2s, background 0.2s;
+      }
+      .select {
+        appearance: none;
+        cursor: pointer;
+        padding-right: 34px;
+        background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'><path d='M2.5 4.5L6 8l3.5-3.5' fill='none' stroke='%236b7488' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+        background-repeat: no-repeat;
+        background-position: right 12px center;
+      }
+      html[data-theme="dark"] .select {
+        background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 12 12'><path d='M2.5 4.5L6 8l3.5-3.5' fill='none' stroke='%238b95a8' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'/></svg>");
+      }
+      .input:focus, .select:focus {
+        outline: none;
+        border-color: var(--accent);
+        box-shadow: 0 0 0 3px rgba(47, 107, 255, 0.14);
+      }
+      .input:disabled, .select:disabled { opacity: 0.45; cursor: not-allowed; }
+      .btn {
+        padding: 10px 18px;
+        font-size: 13.5px;
+        font-weight: 500;
+        font-family: inherit;
+        color: #fff;
+        background: var(--accent);
+        border: none;
+        border-radius: 11px;
+        cursor: pointer;
+        white-space: nowrap;
+        box-shadow: 0 1px 2px rgba(47, 107, 255, 0.28), 0 8px 18px -8px rgba(47, 107, 255, 0.55);
+        transition: transform 0.16s, filter 0.2s, box-shadow 0.2s;
+      }
+      .btn:hover { filter: brightness(1.07); transform: translateY(-1px); }
+      .btn:active { transform: translateY(0) scale(0.985); }
+      .btn:disabled { opacity: 0.6; cursor: progress; filter: none; transform: none; }
+      .btn.ghost {
+        color: var(--text);
+        background: transparent;
+        border: 1px solid var(--line-strong);
+        box-shadow: none;
+      }
+      .btn.ghost:hover { border-color: var(--accent); color: var(--accent); filter: none; }
+      .city-selects { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+      .toggles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+      .toggle {
+        display: flex; align-items: center; justify-content: space-between; gap: 12px;
+        padding: 15px 16px;
+        background: var(--field);
+        border: 1px solid var(--line);
+        border-radius: 14px;
+      }
+      html[data-theme="dark"] .toggle { background: rgba(255, 255, 255, 0.065); }
+      .toggle-label { font-size: 13.5px; font-weight: 500; }
+      .toggle-label span { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+      .switch {
+        position: relative; flex: none;
+        width: 42px; height: 24px;
+        background: var(--line-strong);
+        border-radius: 999px;
+        cursor: pointer;
+        transition: background 0.26s;
+      }
+      .switch::after {
+        content: "";
+        position: absolute; top: 3px; left: 3px;
+        width: 18px; height: 18px;
+        background: #fff;
+        border-radius: 50%;
+        box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
+        transition: transform 0.26s cubic-bezier(0.4, 0, 0.2, 1);
+      }
+      .switch.on { background: var(--ok); }
+      .switch.on::after { transform: translateX(18px); }
+      .seg {
+        position: relative;
+        display: inline-flex; gap: 4px; padding: 4px;
+        background: var(--field);
+        border: 1px solid var(--line);
+        border-radius: 13px;
+      }
+      html[data-theme="dark"] .seg { background: rgba(255, 255, 255, 0.04); }
+      /* 选中滑块：三档之间平滑滑动，宽度随按钮文字长度一起过渡 */
+      .seg-thumb {
+        position: absolute;
+        top: 4px; left: 0;
+        width: 0; height: calc(100% - 8px);
+        border-radius: 10px;
+        background: var(--accent);
+        box-shadow: 0 1px 2px rgba(16, 24, 40, 0.16), 0 6px 14px -8px rgba(47, 107, 255, 0.65);
+        transition: left 0.3s cubic-bezier(0.4, 0, 0.2, 1), width 0.3s cubic-bezier(0.4, 0, 0.2, 1);
+        pointer-events: none;
+        z-index: 0;
+      }
+      html[data-theme="dark"] .seg-thumb {
+        box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+      }
+      .seg-btn {
+        position: relative;
+        z-index: 1;
+        padding: 8px 18px;
+        font-size: 13px; font-weight: 500; font-family: inherit;
+        color: var(--muted);
+        background: transparent;
+        border: none;
+        border-radius: 10px;
+        cursor: pointer;
+        transition: color 0.2s;
+      }
+      .seg-btn:hover { color: var(--text); }
+      .seg-btn.on { color: #fff; }
+      html[data-theme="dark"] .seg-btn.on { color: #fff; }
+      @media (prefers-reduced-motion: reduce) {
+        .seg-thumb { transition: none; }
+      }
+      .ambient-box {
+        font-size: 13px;
+        line-height: 1.85;
+        color: var(--text);
+        white-space: pre-wrap;
+        word-break: break-word;
+        min-height: 52px;
+        background: rgba(var(--sky), 0.05);
+        border: 1px solid var(--line);
+        border-left: 3px solid rgba(var(--sky), 0.5);
+        border-radius: 10px;
+        padding: 14px 16px;
+      }
+      .ambient-box.is-idle { color: var(--muted); }
+      .ambient-foot { display: flex; align-items: center; gap: 12px; margin-top: 15px; }
+      .stamp { font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+      .err {
+        margin-top: 12px;
+        padding: 10px 13px;
+        background: rgba(222, 74, 74, 0.09);
+        border: 1px solid rgba(222, 74, 74, 0.22);
+        border-radius: 10px;
+        color: var(--bad);
+        font-size: 12.5px;
+        display: none;
+      }
+      .err.show { display: block; }
+      #selSource { display: none; }
+      @media (hover: hover) {
+        .card:hover { box-shadow: var(--shadow-lg); border-color: rgba(var(--sky), 0.22); }
+      }
+      @media (max-width: 860px) {
+        body { padding: 20px 14px 60px; }
+        .hero { grid-template-columns: 1fr; gap: 20px; padding: 24px 22px; }
+        .hero-side { grid-template-columns: 1fr 1fr; }
+        .grid-3, .city-selects, .toggles { grid-template-columns: 1fr; }
+        .section { padding: 20px 18px; }
+        .seg { width: 100%; }
+        .seg-btn { flex: 1; padding: 8px 6px; font-size: 12.5px; }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * { transition: none !important; animation: none !important; }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <div class="brand"><i></i>天气 · AstrBot</div>
+
+      <div class="alerts" id="alerts" hidden></div>
+
+      <div class="card hero">
+        <div class="fx" aria-hidden="true"><div class="clouds"><div class="cl" data-k="1"></div><div class="cl" data-k="2"></div><div class="cl" data-k="3"></div><div class="cl" data-k="4"></div><div class="cl" data-k="5"></div></div><div class="rain"><div class="rl" data-l="far"></div><div class="rl" data-l="mid"></div><div class="rl" data-l="near"></div></div><div class="snowl"></div></div>
+        <div>
+          <div class="hero-city"><span id="cityName">—</span><small>当前天气</small></div>
+          <div class="hero-main">
+            <div class="hero-temp is-idle" id="heroTemp">—</div>
+            <div class="hero-desc">
+              <b class="is-idle" id="heroDesc">等待数据</b>
+              <span id="heroSub">刷新后可查看实时天气</span>
+            </div>
+          </div>
+          <div class="chips" id="heroChips"></div>
+        </div>
+        <div class="hero-side">
+          <div class="mini">
+            <div class="mini-label"><span>和风天气</span></div>
+            <span class="badge" id="qwBadge">—</span>
+          </div>
+          <div class="mini">
+            <div class="mini-label"><span>今日接口额度</span></div>
+            <div class="quota-row">
+              <svg class="ring" viewBox="0 0 76 76" aria-hidden="true">
+                <circle class="ring-bg" cx="38" cy="38" r="32"></circle>
+                <circle class="ring-fg" id="ringFg" cx="38" cy="38" r="32"
+                        stroke-dasharray="201.06" stroke-dashoffset="201.06"></circle>
+              </svg>
+              <div class="quota-text">
+                <div class="quota-num" id="quotaText">—</div>
+                <div class="quota-hint" id="quotaHint">—</div>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div class="card section">
+        <div class="section-title">城市配置<small>默认查询城市</small></div>
+        <div class="form-row">
+          <label class="form-label">按地区选择</label>
+          <div class="city-selects">
+            <select class="select" id="selProv" onchange="pickProvince()">
+              <option value="">省份</option>
+            </select>
+            <select class="select" id="selCity" onchange="pickCity()" disabled>
+              <option value="">城市</option>
+            </select>
+            <select class="select" id="selDist" onchange="pickDistrict()" disabled>
+              <option value="">区县</option>
+            </select>
+          </div>
+        </div>
+        <div class="form-row">
+          <label class="form-label">或直接输入城市名</label>
+          <div class="inline">
+            <input class="input" id="manualCity" placeholder="例如：徐汇区" />
+            <button class="btn ghost" id="btnCity" onclick="setManual()">设为默认</button>
+          </div>
+          <div class="err" id="errCity"></div>
+        </div>
+      </div>
+
+      <div class="card section">
+        <div class="section-title">和风天气<small>主数据源</small></div>
+        <div class="grid-3">
+          <div class="form-row">
+            <label class="form-label">API Host</label>
+            <input class="input" id="qwHost" placeholder="devapi.qweather.com" />
+          </div>
+          <div class="form-row">
+            <label class="form-label">API Key</label>
+            <input class="input" id="qwKey" type="password" placeholder="填写你的和风 Key" autocomplete="new-password" />
+          </div>
+          <div class="form-row">
+            <label class="form-label">每日调用上限</label>
+            <input class="input" id="qwLimit" type="number" placeholder="1000" />
+          </div>
+        </div>
+        <button class="btn" onclick="saveQWeather()">保存配置</button>
+        <div class="err" id="errQw"></div>
+      </div>
+
+      <div class="card section">
+        <div class="section-title">功能开关</div>
+        <div class="toggles">
+          <div class="toggle">
+            <span class="toggle-label">天气预警<span>有预警时随摘要推送</span></span>
+            <div class="switch" data-key="alerts_enabled" onclick="toggleFeature(this)"></div>
+          </div>
+          <div class="toggle">
+            <span class="toggle-label">日出日落<span>附带天文时间</span></span>
+            <div class="switch" data-key="sunrise_enabled" onclick="toggleFeature(this)"></div>
+          </div>
+          <div class="toggle">
+            <span class="toggle-label">会话摘要<span>每轮注入当前天气</span></span>
+            <div class="switch" data-key="ambient_enabled" onclick="toggleFeature(this)"></div>
+          </div>
+        </div>
+        <div class="err" id="errToggle"></div>
+      </div>
+
+      <div class="settings-row">
+        <div class="card section">
+          <div class="section-title" id="sourceTitle">数据源优先级<small>摘要取数顺序</small></div>
+          <select class="select" id="selSource" onchange="changeSource(this)">
+            <option value="mix">混合（推荐）</option>
+            <option value="qweather">和风优先</option>
+            <option value="openmeteo">Open-Meteo 优先</option>
+          </select>
+          <div class="seg" id="segSource" role="group" aria-labelledby="sourceTitle">
+            <span class="seg-thumb" aria-hidden="true"></span>
+            <button type="button" class="seg-btn" data-v="mix" onclick="pickSource('mix')">混合（推荐）</button>
+            <button type="button" class="seg-btn" data-v="qweather" onclick="pickSource('qweather')">和风优先</button>
+            <button type="button" class="seg-btn" data-v="openmeteo" onclick="pickSource('openmeteo')">Open-Meteo</button>
+          </div>
+          <div class="err" id="errSource"></div>
+        </div>
+        <div class="card section">
+          <div class="section-title" id="rainFpsTitle">天气动效帧率</div>
+          <div class="seg" id="segRainFps" role="group" aria-labelledby="rainFpsTitle">
+            <span class="seg-thumb" aria-hidden="true"></span>
+            <button type="button" class="seg-btn" data-v="off">无动效</button>
+            <button type="button" class="seg-btn" data-v="30">30 帧</button>
+            <button type="button" class="seg-btn" data-v="45">45 帧</button>
+            <button type="button" class="seg-btn" data-v="60">60 帧</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card section">
+        <div class="section-title">会话天气摘要<small>注入提示词的内容</small></div>
+        <div class="ambient-box is-idle" id="ambientText">暂无数据</div>
+        <div class="ambient-foot">
+          <button class="btn" onclick="refreshAmbient()">立即刷新</button>
+          <span class="stamp" id="stamp"></span>
+        </div>
+        <div class="err" id="errAmbient"></div>
+      </div>
+    </div>
+
+    <script>
+      // 天气词表：长词在前。匹配时取"在文本中出现位置最早"的词，位置相同时
+      // 靠前的词优先，这样「晴间多云」不会被「晴」抢走，「雨夹雪」不会被「雨」抢走。
+      const WEATHER_RULES = [
+        ["雷阵雨", "rain", "79, 92, 210"],
+        ["阵雨", "rain", "56, 132, 255"],
+        ["暴雨", "rain", "29, 78, 194"],
+        ["大雨", "rain", "37, 99, 214"],
+        ["中雨", "rain", "47, 116, 234"],
+        ["小雨", "rain", "56, 132, 255"],
+        ["冻雨", "rain", "72, 150, 240"],
+        ["雨夹雪", "sleet", "132, 160, 200"],
+        ["暴雪", "snow", "150, 205, 250"],
+        ["阵雪", "snow", "125, 199, 245"],
+        ["大雪", "snow", "125, 199, 245"],
+        ["中雪", "snow", "125, 199, 245"],
+        ["小雪", "snow", "125, 199, 245"],
+        ["晴间多云", "partly", "220, 202, 187"],
+        ["多云", "cloudy", "140, 157, 178"],
+        ["少云", "few", "225, 184, 147"],
+        ["阴", "overcast", "127, 127, 127"],
+        ["强浓雾", "densefog", "186, 192, 200"],
+        ["浓雾", "densefog", "186, 192, 200"],
+        ["大雾", "densefog", "186, 192, 200"],
+        ["雾", "fog", "160, 174, 192"],
+        ["霾", "fog", "176, 160, 140"],
+        ["强沙尘暴", "dust", "196, 168, 120"],
+        ["沙尘暴", "dust", "196, 168, 120"],
+        ["沙尘", "dust", "196, 168, 120"],
+        ["浮尘", "dust", "196, 168, 120"],
+        ["扬沙", "dust", "196, 168, 120"],
+        ["雨", "rain", "56, 132, 255"],
+        ["雪", "snow", "125, 199, 245"],
+        ["晴", "clear", "247, 152, 62"]
+      ];
+
+      // 背景结构（kind）与色相（rgb）都从词表派生
+      const WEATHER_SKY = {};
+      const WEATHER_KIND = {};
+      WEATHER_RULES.forEach(function (rule) {
+        WEATHER_SKY[rule[0]] = rule[2];
+        WEATHER_KIND[rule[0]] = rule[1];
+      });
+
+      (async function () {
+        try {
+          const view = await waitForView();
+          const raw = await view.apiGet("/page/status");
+          render(unwrap(raw));
+          await loadCityTree();
+        } catch (err) {
+          const el = document.getElementById("stamp");
+          if (el) el.textContent = "接口未就绪：" + ((err && err.message) || "未知错误");
+        }
+      })();
+
+      async function waitForView() {
+        const start = Date.now();
+        while (Date.now() - start < 5000) {
+          if (window.AstrBotPluginView) return window.AstrBotPluginView;
+          if (window.AstrBotPluginPage) return window.AstrBotPluginPage;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+        throw new Error("等待 AstrBot 页面桥超时");
+      }
+
+      function parseAmbient(text) {
+        const out = { weather: "", temp: null, feels: null, humidity: null, advice: "" };
+        if (!text) return out;
+        const mTemp = text.match(/(-?\d+(?:\.\d+)?)\s*°C/);
+        if (mTemp) out.temp = mTemp[1];
+        const mFeels = text.match(/体感\s*(-?\d+(?:\.\d+)?)\s*°C/);
+        if (mFeels) out.feels = mFeels[1];
+        const mHum = text.match(/湿度\s*(\d+)\s*%/);
+        if (mHum) out.humidity = mHum[1];
+        // 取文本里出现位置最靠前的天气词：摘要后面还会跟"明日…晴"这类预报，
+        // 按 key 顺序遍历会把明天的天气当成当前天气。
+        let bestIdx = -1;
+        for (const rule of WEATHER_RULES) {
+          const key = rule[0];
+          const idx = text.indexOf(key);
+          if (idx !== -1 && (bestIdx === -1 || idx < bestIdx)) {
+            bestIdx = idx;
+            out.weather = key;
+          }
+        }
+        const parts = text.split("。").map((s) => s.trim()).filter(Boolean);
+        const future = parts.find((s) => s.indexOf("未来") !== -1);
+        const today = parts.find((s) => s.indexOf("今日") !== -1);
+        if (future) out.advice = future;
+        else if (today) out.advice = today;
+        return out;
+      }
+
+      // 没有天气词时进入中性等待态：不套用晴天的暖色，也不留上一个城市的残留色
+      const SKY_BY_KIND = {
+        clear: "247, 152, 62",
+        few: "225, 184, 147",
+        partly: "220, 202, 187",
+        cloudy: "140, 157, 178",
+        overcast: "127, 127, 127",
+        rain: "56, 132, 255",
+        sleet: "132, 160, 200",
+        snow: "125, 199, 245",
+        fog: "160, 174, 192",
+        densefog: "186, 192, 200",
+        dust: "196, 168, 120"
+      };
+      const SKY_IDLE = "120, 132, 152";
+
+      // 雨的强度分档，决定雨丝密度与下落速度（CSS 按 data-rain 取值）
+      const RAIN_LEVEL = {
+        "小雨": "light",
+        "中雨": "moderate",
+        "阵雨": "moderate",
+        "冻雨": "moderate",
+        "雨": "moderate",
+        "大雨": "heavy",
+        "雷阵雨": "heavy",
+        "暴雨": "storm"
+      };
+
+      // 雨滴层：远/中/近三层视差，每根柱子的长度、速度、相位各自独立，只生成一次。
+      // 速度用 px/s 定义：位移量恰好是 --len，所以 dur = len / speed，
+      // 三层的快慢是真正的倍数关系，不会因为 len 不同而互相拉扯。
+      const RAIN_LAYERS = [
+        // 速度回到 px/s 老基准：远慢近快，档位再乘 --spd-k
+        { sel: ".rl[data-l='far']", count: 288, len: [44, 82], speed: [60, 84], a: [0.12, 0.26], wide: false },
+        // 中层：主体
+        { sel: ".rl[data-l='mid']", count: 198, len: [70, 130], speed: [84, 112], a: [0.20, 0.40], wide: false },
+        // 近层：粗、亮、略快，用来拉出前景，也是小雨里最显眼的那几颗大雨滴。
+        // 这层不做分层保底：保底会让它们横向等距排开、像排队落下，
+        // 纯随机才有「东一颗西一颗」的感觉。远、中两层仍保底，密度不会塌。
+        { sel: ".rl[data-l='near']", count: 132, len: [110, 190], speed: [108, 148], a: [0.36, 0.62], wide: true, strat: false }
+      ];
+
+      const RAIN_EFFECTS = { "阵雨": "shower", "雷阵雨": "thunder" };
+      const DUST_LEVELS = {
+        "浮尘": "floating", "扬沙": "blowing", "沙尘": "dust",
+        "沙尘暴": "storm", "强沙尘暴": "severe"
+      };
+      const FOG_LEVELS = {
+        "雾": "light", "大雾": "thick", "浓雾": "dense", "强浓雾": "extreme", "霾": "haze"
+      };
+      const SNOW_LEVELS = {
+        "小雪": "moderate", "中雪": "heavy", "大雪": "heavy-plus",
+        "暴雪": "storm", "阵雪": "shower", "雪": "moderate"
+      };
+      const rainFpsSeg = document.getElementById("segRainFps");
+      const RAIN_FPS_KEY = "astrbot_plugin_weather.rain_fps";
+      const rainFpsOptions = ["off", "30", "45", "60"];
+      const DEFAULT_RAIN_FPS = "60";
+      let weatherFps = DEFAULT_RAIN_FPS;
+      try {
+        const saved = localStorage.getItem(RAIN_FPS_KEY);
+        if (rainFpsOptions.includes(saved)) weatherFps = saved;
+      } catch (_) {}
+      const RAIN_TIERS = {
+        light: [[96, 66, 20], 0.65, 0.86, 0.78, 0.60, 0.85],
+        moderate: [[144, 96, 63], 0.86, 0.92, 1, 1, 1],
+        heavy: [[216, 144, 96], 1.18, 1.25, 1.12, 1, 1.25],
+        storm: [[288, 198, 132], 1.45, 1.5, 1.25, 1.08, 1.55]
+      };
+      const root = document.documentElement;
+      let rainCanvas, currentWeather;
+      const hero = document.querySelector(".hero");
+      const effects = hero.querySelector(".fx");
+      const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+      let visible = true;
+      let frame = 0, last = null, nextDraw = null, elapsedMs = 0;
+      let activeCanvas = false, animations = [], animationStart = 0;
+
+      function scheduleWeather() {
+        if (!frame && visible && !document.hidden && root.dataset.weatherMotion !== "off" &&
+            (activeCanvas || animations.length)) {
+          frame = requestAnimationFrame(drawWeather);
+        }
+      }
+      function drawWeather(now) {
+        frame = 0;
+        if (!visible || document.hidden || root.dataset.weatherMotion === "off") return;
+        if (nextDraw !== null && now + 1 < nextDraw) {
+          scheduleWeather();
+          return;
+        }
+        if (last !== null) elapsedMs += now - last;
+        last = now;
+        const interval = 1000 / Number(weatherFps);
+        // Retain the deadline so 45 fps does not round down to 30 on 60 Hz.
+        if (nextDraw === null) nextDraw = now + interval;
+        else nextDraw += (Math.floor((now + 1 - nextDraw) / interval) + 1) * interval;
+        for (const animation of animations) animation.currentTime = elapsedMs - animationStart;
+        if (activeCanvas) rainCanvas.draw(elapsedMs / 1000);
+        scheduleWeather();
+      }
+      function stopWeather() {
+        if (frame) cancelAnimationFrame(frame);
+        frame = 0;
+        last = nextDraw = null;
+      }
+      function wakeWeather() {
+        stopWeather();
+        scheduleWeather();
+      }
+      function collectWeatherAnimations() {
+        animations = effects.getAnimations({subtree: true}).filter(animation => "animationName" in animation);
+        animationStart = elapsedMs;
+      }
+      function applyWeatherMotion() {
+        const previous = root.dataset.weatherMotion;
+        const mode = reducedMotion.matches ? "off" : weatherFps;
+        root.dataset.weatherMotion = mode;
+        if (previous === "off" || mode === "off") collectWeatherAnimations();
+        wakeWeather();
+      }
+      rainFpsSeg.querySelectorAll(".seg-btn").forEach(button => {
+        button.addEventListener("click", () => {
+          const value = button.dataset.v;
+          if (!rainFpsOptions.includes(value) || weatherFps === value) return;
+          weatherFps = value;
+          syncSeg(value, "segRainFps");
+          applyWeatherMotion();
+          try { localStorage.setItem(RAIN_FPS_KEY, value); } catch (_) {}
+        });
+      });
+      if (typeof IntersectionObserver === "function") {
+        new IntersectionObserver(([entry]) => {
+          visible = entry.isIntersecting;
+          wakeWeather();
+        }).observe(hero);
+      }
+      document.addEventListener("visibilitychange", wakeWeather);
+      reducedMotion.addEventListener("change", applyWeatherMotion);
+      new MutationObserver(() => {
+        collectWeatherAnimations();
+        wakeWeather();
+      }).observe(root, {attributes: true, attributeFilter: ["data-theme"]});
+      syncSeg(weatherFps, "segRainFps");
+      applyWeatherMotion();
+      function createRainCanvas(layer) {
+        const canvas = document.createElement("canvas");
+        const g = canvas.getContext("2d");
+        if (!g) return null;
+        const columns = RAIN_LAYERS.map(cfg => {
+          const slots = Array.from({length: cfg.count}, (_, i) => cfg.strat === false
+            ? Math.random() * 0.994 + 0.003 : (i + Math.random()) / cfg.count);
+          if (cfg.strat !== false) {
+            for (let i = slots.length - 1; i > 0; i--) {
+              const j = Math.floor(Math.random() * (i + 1));
+              [slots[i], slots[j]] = [slots[j], slots[i]];
+            }
+          }
+          return slots.map(x => {
+            const len = cfg.len[0] + Math.random() * (cfg.len[1] - cfg.len[0]);
+            const speed = cfg.speed[0] + Math.random() * (cfg.speed[1] - cfg.speed[0]);
+            return {x, len, speed, delay: Math.random() * len / speed,
+              width: cfg.wide && Math.random() < 0.6 ? 2 : 1,
+              alpha: cfg.a[0] + Math.random() * (cfg.a[1] - cfg.a[0]),
+              tilt: (5.4 + Math.random() * 2.2) * Math.PI / 180};
+          });
+        });
+        const snowSeeds = Array.from({length: 150}, () => Array.from({length: 6}, () => Math.random()));
+        const snowProfiles = {
+          moderate: [31, 20, 6, 1.2, 5],
+          heavy: [48, 37, 22, 1.45, 12],
+          "heavy-plus": [56, 44, 30, 1.75, 12],
+          storm: [62, 55, 33, 2.1, 130],
+          shower: [46, 37, 20, 1.25, 7]
+        };
+        let tier, snow = false, elapsed = 0, prepared = [];
+        let rainEffect = null, rainEffectStart = 0, strike;
+        let flake;
+        let dirty = true, sizeDirty = true, w = 0, h = 0, dpr = 0;
+        const cropped = true;
+        const scale = 1.3;
+        layer.appendChild(canvas);
+        layer.classList.add("is-canvas", "is-cropped");
+
+        function sprite(rgb) {
+          const image = document.createElement("canvas");
+          image.width = 2;
+          image.height = 128;
+          const brush = image.getContext("2d");
+          const gradient = brush.createLinearGradient(0, 0, 0, image.height);
+          for (const [stop, alpha] of [[0, 0], [12/70, 0.04], [36/70, 0.22], [58/70, 0.62], [66/70, 1], [1, 1]]) {
+            gradient.addColorStop(stop, `rgba(${rgb},${alpha})`);
+          }
+          brush.fillStyle = gradient;
+          brush.fillRect(0, 0, image.width, image.height);
+          return image;
+        }
+        function drawSnow() {
+          const [far, mid, near, speedK, wind] = snowProfiles[tier];
+          if (!flake || dirty) {
+            flake = document.createElement("canvas");
+            flake.width = flake.height = 24;
+            const brush = flake.getContext("2d");
+            const rgb = root.dataset.theme === "dark" ? "238,247,255" : "102,143,188";
+            const glow = brush.createRadialGradient(11, 10, 0, 12, 12, 12);
+            glow.addColorStop(0, `rgba(${rgb},1)`);
+            glow.addColorStop(0.44, `rgba(${rgb},0.78)`);
+            glow.addColorStop(1, `rgba(${rgb},0)`);
+            brush.fillStyle = glow;
+            brush.fillRect(0, 0, 24, 24);
+          }
+          dirty = false;
+          g.setTransform(1, 0, 0, 1, 0, 0);
+          g.clearRect(0, 0, canvas.width, canvas.height);
+          g.setTransform(canvas.width / w, 0, 0, canvas.height / h, 0, 0);
+          const burst = tier === "shower" ? 0.35 + 0.65 * (0.5 - 0.5 * Math.cos(elapsed * Math.PI / 6)) : 1;
+          const depths = [far, mid, near];
+          const span = w + 32;
+          let index = 0;
+          for (let depth = 0; depth < depths.length; depth++) {
+            for (let i = 0; i < depths[depth]; i++) {
+              const [startX, startY, size, speed, phase, opacity] = snowSeeds[index++];
+              const fall = (12 + depth * 12 + speed * 15) * speedK;
+              const drift = wind * (0.50 + depth * 0.29 + speed * 0.45);
+              const sway = Math.sin(elapsed * (0.75 + speed) + phase * Math.PI * 2) * (4 + depth * 5);
+              const x = ((startX * span + elapsed * drift + sway) % span + span) % span - 16;
+              const y = (startY * (h + 32) + elapsed * fall) % (h + 32) - 16;
+              const radius = 0.8 + depth * 0.7 + size * (1 + depth * 0.95);
+              g.globalAlpha = (0.40 + depth * 0.13 + opacity * 0.26) * burst;
+              g.drawImage(flake, x - radius, y - radius, radius * 2, radius * 2);
+            }
+          }
+          g.globalAlpha = 1;
+        }
+        function prepare() {
+          const [counts, lk, wk, tk, opacity, speedK] = RAIN_TIERS[tier];
+          const style = getComputedStyle(layer);
+          const colors = ["far", "mid", "near"].map(key => sprite(style.getPropertyValue("--rain-" + key).trim()));
+          prepared = columns.flatMap((group, k) => group.slice(0, counts[k]).map((c, index) => ({
+            ...c, image: colors[k], width: c.width * wk, alpha: Math.min(1, c.alpha * opacity),
+            burstAt: (index + 1) / counts[k],
+            dx: Math.sin(c.tilt * tk), dy: Math.cos(c.tilt * tk),
+            period: c.len * lk * 3, tail: c.len * lk * 0.70, speed: c.speed * speedK
+          })));
+          if (tier === "storm") {
+            const white = sprite("255,255,255");
+            const angle = 8 * Math.PI / 180;
+            for (let i = 0; i < 18; i++) {
+              const c = columns[0][i];
+              prepared.push({
+                x: (i + c.x) / 18, image: white, width: 0.85, alpha: 0.50 + c.alpha * 0.6,
+                dx: Math.sin(angle), dy: Math.cos(angle),
+                period: 220 + c.len, tail: 5 + (c.len - 44) / 7,
+                speed: 185 + c.speed, delay: c.delay + i * 0.29
+              });
+            }
+          }
+          dirty = false;
+        }
+        function draw(time) {
+          elapsed = time;
+          // Match the original on-screen pixel density after removing its CSS scale.
+          const zoom = cropped ? scale : 1;
+          const ratio = Math.min(devicePixelRatio || 1, 1.5) / zoom;
+          if (sizeDirty || dpr !== ratio) {
+            w = layer.clientWidth;
+            h = layer.clientHeight;
+            if (!w || !h) return;
+            dpr = ratio;
+            const bw = Math.max(1, Math.round(w * dpr)), bh = Math.max(1, Math.round(h * dpr));
+            if (canvas.width !== bw) canvas.width = bw;
+            if (canvas.height !== bh) canvas.height = bh;
+            sizeDirty = false;
+          }
+          if (snow) {
+            drawSnow();
+            return;
+          }
+          if (dirty) prepare();
+          // 阵雨逐渐增减可见的雨柱，同一根雨丝的速度和轨迹保持连续。
+          let density = 1;
+          if (rainEffect) {
+            const phase = (elapsed - rainEffectStart) % 10;
+            const rise = Math.min(1, Math.max(0, (phase - 0.4) / 1.6));
+            const fall = Math.min(1, Math.max(0, (7.8 - phase) / 3.4));
+            const strength = Math.min(rise, fall);
+            const floor = rainEffect === "shower" ? 0.18 : 0.53;
+            density = floor + (1 - floor) * strength * strength * (3 - 2 * strength);
+          }
+          // Keep the old particle coordinates and crop around their center.
+          const sx = canvas.width / w * zoom, sy = canvas.height / h * zoom, y = h / 2;
+          const clipX = w / (2 * zoom), clipY = y / zoom;
+          g.setTransform(1, 0, 0, 1, 0, 0);
+          g.clearRect(0, 0, canvas.width, canvas.height);
+          for (const c of prepared) {
+            const fade = rainEffect ? Math.min(1, 1 + (density - c.burstAt) * 12) : 1;
+            if (fade <= 0) continue;
+            const offset = (c.width / 2) * c.dx;
+            const min = (-clipY - offset) / c.dy;
+            const max = (clipY + offset) / c.dy + c.tail;
+            const phase = ((elapsed + c.delay) * c.speed) % c.period - y;
+            let tip = phase + Math.ceil((min - phase) / c.period) * c.period;
+            const x = c.x * w + c.width / 2 - w / 2;
+            let drawing = false;
+            for (; tip <= max; tip += c.period) {
+              const halfWidth = c.width / 2 * c.dy;
+              if (x - tip * c.dx - halfWidth > clipX ||
+                  x - (tip - c.tail) * c.dx + halfWidth < -clipX) continue;
+              if (!drawing) {
+                g.setTransform(sx * c.dy, sy * c.dx, -sx * c.dx, sy * c.dy,
+                               canvas.width / 2 + sx * x, canvas.height / 2);
+                g.globalAlpha = c.alpha * fade;
+                drawing = true;
+              }
+              g.drawImage(c.image, -c.width / 2, tip - c.tail, c.width, c.tail);
+            }
+          }
+          if (rainEffect === "thunder") drawLightning();
+        }
+
+        function lightningPath(start, end, roughness, depth) {
+          const points = [start];
+          function split(a, b, jitter, remaining) {
+            if (!remaining) { points.push(b); return; }
+            const mid = [(a[0] + b[0]) / 2 + (Math.random() - 0.5) * jitter,
+                         (a[1] + b[1]) / 2];
+            split(a, mid, jitter * 0.55, remaining - 1);
+            split(mid, b, jitter * 0.55, remaining - 1);
+          }
+          split(start, end, roughness, depth);
+          return points;
+        }
+        function drawLightning() {
+          const time = elapsed - rainEffectStart;
+          if (time < 1.8) return;
+          const cycle = Math.floor((time - 1.8) / 12);
+          const age = (time - 1.8) % 12;
+          if (age >= 0.55) return;
+
+          if (!strike || strike.cycle !== cycle || strike.w !== w || strike.h !== h) {
+            const x = 0.47 + Math.random() * 0.30;
+            const aspect = Math.min(1, 2 * h / w);
+            const end = [x + (Math.random() - 0.5) * 0.20 * aspect, 0.72 + Math.random() * 0.13];
+            const trunk = lightningPath([x, -0.025], end, 0.24 * aspect, 5);
+            const junctions = [9, 17, 21];
+            const forks = junctions.map((index, n) => {
+              const [bx, by] = trunk[index];
+              const side = n === 1 ? 1 : -1;
+              const tip = [bx + side * (0.14 + Math.random() * 0.10) * aspect,
+                           by + (1 - by) * (0.30 + Math.random() * 0.14)];
+              return lightningPath(trunk[index], tip, 0.10 * aspect, 3);
+            });
+            strike = {cycle, w, h, paths: [trunk, ...forks], junctions};
+          }
+
+          const strength = (1 - age / 0.55) ** 2;
+          const spread = Math.min(1, age / 0.07 + 0.15);
+          const xOf = ([x]) => x * w;
+          // 原版雨层由 CSS 放大，闪电仍使用卡片坐标，保持两种模式的落点一致。
+          const zoom = cropped ? 1 : scale;
+          g.setTransform(canvas.width / (w * zoom), 0, 0, canvas.height / (h * zoom),
+                         canvas.width * (1 - 1 / zoom) / 2, canvas.height * (1 - 1 / zoom) / 2);
+          g.globalAlpha = strength * 0.18;
+          const glowX = xOf(strike.paths[0][0]);
+          const radius = Math.max(1, Math.min(w, h * 2) * 0.5);
+          const glow = g.createRadialGradient(glowX, 0, 0, glowX, 0, radius);
+          glow.addColorStop(0, "#fff");
+          glow.addColorStop(1, "rgba(255,255,255,0)");
+          g.fillStyle = glow;
+          g.fillRect(glowX - radius, 0, radius * 2, radius);
+          g.lineJoin = g.lineCap = "round";
+          const trunkLength = strike.paths[0].length;
+          const trunkTip = (trunkLength - 1) * spread;
+          const xAt = p => Math.max(w * 0.06, Math.min(w * 0.94, xOf(p)));
+          strike.paths.forEach((points, i) => {
+            const junction = strike.junctions[i - 1];
+            const extension = i === 0 ? spread : (trunkTip - junction) / (trunkLength - 1 - junction);
+            if (extension <= 0) return;
+            const n = Math.max(2, Math.ceil(points.length * extension));
+            g.beginPath();
+            g.moveTo(xAt(points[0]), points[0][1] * h);
+            for (let j = 1; j < n; j++) g.lineTo(xAt(points[j]), points[j][1] * h);
+            const weight = i === 0 ? 1 : 0.53;
+            g.strokeStyle = "#fff";
+            for (const [width, alpha] of [[10, 0.13], [3.8, 0.52], [1.35, 0.98]]) {
+              g.lineWidth = width * weight;
+              g.globalAlpha = strength * alpha;
+              g.stroke();
+            }
+          });
+          g.globalAlpha = 1;
+        }
+
+        const resize = () => {
+          sizeDirty = true;
+          scheduleWeather();
+        };
+        if (typeof ResizeObserver === "function") new ResizeObserver(resize).observe(hero);
+        window.addEventListener("resize", resize);
+        new MutationObserver(() => {
+          dirty = true;
+          scheduleWeather();
+        }).observe(root, {attributes: true, attributeFilter: ["data-theme"]});
+        function select(next, isSnow = false, nextEffect = null) {
+          tier = next;
+          snow = isSnow;
+          if (rainEffect !== nextEffect) {
+            rainEffect = nextEffect;
+            rainEffectStart = elapsedMs / 1000;
+            strike = null;
+          }
+          dirty = true;
+          sizeDirty = true;
+        }
+        return {draw, select};
+      }
+
+      function buildRain() {
+        const root = document.querySelector(".fx > .rain");
+        if (!root) return;
+        // 分层采样：把 100% 切成 N 个等宽槽，每槽内随机偏移一次再整体打乱，
+        // 任何截断子集都均匀覆盖全宽，不会出现大片空白。
+        RAIN_LAYERS.forEach(function (cfg) {
+          const layer = root.querySelector(cfg.sel);
+          if (!layer || layer.childElementCount) return;
+          const N = cfg.count;
+          const slots = [];
+          if (cfg.strat === false) {
+            /* 纯随机：允许空档、也允许两三颗挤在一起，要的就是不均匀 */
+            for (let i = 0; i < N; i++) slots.push(Math.random() * 99.4 + 0.3);
+          } else {
+            for (let i = 0; i < N; i++) slots.push(((i + Math.random()) / N) * 100);
+            for (let i = slots.length - 1; i > 0; i--) {
+              const j = Math.floor(Math.random() * (i + 1));
+              const t = slots[i]; slots[i] = slots[j]; slots[j] = t;
+            }
+          }
+          const frag = document.createDocumentFragment();
+          for (let i = 0; i < N; i++) {
+            const len = cfg.len[0] + Math.random() * (cfg.len[1] - cfg.len[0]);
+            const speed = cfg.speed[0] + Math.random() * (cfg.speed[1] - cfg.speed[0]);
+            const dur = len / speed;
+            const el = document.createElement("i");
+            el.style.cssText =
+              "--x:" + slots[i].toFixed(2) + "%;" +
+              "--len:" + len.toFixed(1) + "px;" +
+              "--dur:" + dur.toFixed(3) + "s;" +
+              "--delay:" + (-Math.random() * dur).toFixed(3) + "s;" +
+              "--w:" + (cfg.wide ? (Math.random() < 0.6 ? 2 : 1) : 1) + "px;" +
+              "--a:" + (cfg.a[0] + Math.random() * (cfg.a[1] - cfg.a[0])).toFixed(2) + ";" +
+              "--tilt:" + (5.4 + Math.random() * 2.2).toFixed(2) + "deg;";
+            frag.appendChild(el);
+          }
+          layer.appendChild(frag);
+        });
+      }
+
+      /* 雪：每颗独立元素，位置/大小/速度/横漂各自随机 */
+      function buildSnow() {
+        const layer = document.querySelector(".fx > .snowl");
+        if (!layer || layer.childElementCount) return;
+        const N = 48;
+        const slots = [];
+        for (let i = 0; i < N; i++) slots.push(((i + Math.random()) / N) * 100);
+        for (let i = slots.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          const t = slots[i]; slots[i] = slots[j]; slots[j] = t;
+        }
+        const frag = document.createDocumentFragment();
+        for (let i = 0; i < N; i++) {
+          const size = 1.4 + Math.random() * 2.8;
+          const dur = 7 + Math.random() * 7;
+          const el = document.createElement("i");
+          el.style.cssText =
+            "--x:" + slots[i].toFixed(2) + "%;" +
+            "--s:" + size.toFixed(1) + "px;" +
+            "--dur:" + dur.toFixed(2) + "s;" +
+            "--delay:" + (-Math.random() * dur).toFixed(2) + "s;" +
+            "--dx:" + (-22 + Math.random() * 44).toFixed(0) + "px;" +
+            "--o:" + (0.40 + Math.random() * 0.48).toFixed(2) + ";";
+          frag.appendChild(el);
+        }
+        layer.appendChild(frag);
+      }
+
+      function applySky(weather) {
+        if (weather === currentWeather) return;
+        currentWeather = weather;
+        const kind = WEATHER_KIND[weather];
+        root.style.setProperty("--sky", kind ? WEATHER_SKY[weather] || SKY_BY_KIND[kind] : SKY_IDLE);
+        root.dataset.sky = kind || "idle";
+        const rainTier = kind === "sleet" ? "moderate" : RAIN_LEVEL[weather];
+        const rainEffect = RAIN_EFFECTS[weather] || null;
+        const snowTier = SNOW_LEVELS[weather];
+        root.dataset.rain = rainTier || "none";
+        root.dataset.rainEffect = rainEffect || "none";
+        root.dataset.snow = snowTier || "none";
+        root.dataset.fog = FOG_LEVELS[weather] || "none";
+        root.dataset.dust = DUST_LEVELS[weather] || "none";
+        root.toggleAttribute("data-freezing-rain", weather === "冻雨");
+        const tier = snowTier || rainTier;
+        if (tier && rainCanvas === undefined) rainCanvas = createRainCanvas(effects.querySelector(".rain"));
+        activeCanvas = Boolean(tier && rainCanvas);
+        if (rainCanvas) rainCanvas.select(tier || null, Boolean(snowTier), rainEffect);
+        else if (rainTier) buildRain();
+        root.dataset.snowCanvas = String(Boolean(snowTier && activeCanvas));
+        if (kind === "sleet") buildSnow();
+        collectWeatherAnimations();
+        wakeWeather();
+      }
+
+      // 摘要里写的城市和当前默认城市不一致时，说明新城市的天气还没刷新回来。
+      // 摘要格式：[环境天气] 北京 11-22 00:35。晴 6°C（...）
+      function ambientStale(d, summary) {
+        if (!summary || !d || !d.default_city) return false;
+        const m = summary.match(/^\[环境天气\]\s*([^\s0-9]+)/);
+        if (!m) return false;
+        const a = m[1].replace(/市$/, "");
+        const b = String(d.default_city).replace(/市$/, "");
+        return !(a === b || a.indexOf(b) !== -1 || b.indexOf(a) !== -1);
+      }
+
+      // 和风的预警颜色码 → 页面用的四色等级
+      const ALERT_KIND = {
+        blue: "blue", green: "blue", gray: "other", white: "other",
+        yellow: "yellow", amber: "orange", orange: "orange",
+        red: "red", purple: "red", black: "red"
+      };
+
+      function esc(value) {
+        return String(value == null ? "" : value).replace(/[&<>"']/g, function (c) {
+          return { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c];
+        });
+      }
+
+      let lastAlertKey = null;
+
+      // 预警文案由气象台提供，一律转义后再拼接
+      function renderAlerts(items) {
+        const box = document.getElementById("alerts");
+        if (!box) return;
+        const list = Array.isArray(items) ? items : [];
+        // render() 会被轮询反复调用，内容没变就不重建 DOM，否则入场动画一直重放
+        const key = list.map(function (a) {
+          return [a.event, a.level, a.color, a.expire_at, a.sender, a.headline].join("|");
+        }).join(";");
+        if (key === lastAlertKey) return;
+        lastAlertKey = key;
+        const wrap = document.querySelector(".wrap");
+        if (wrap) wrap.classList.toggle("has-alerts", list.length > 0);
+        if (!list.length) {
+          box.hidden = true;
+          box.innerHTML = "";
+          return;
+        }
+        box.innerHTML = list.map(function (a) {
+          const kind = ALERT_KIND[a.color] || "other";
+          const name = (a.event || "天气") + (a.level ? a.level + "预警" : "预警");
+          const meta = [];
+          if (a.expire_at) meta.push("有效至 " + a.expire_at);
+          if (a.sender) meta.push(a.sender);
+          return (
+            '<div class="alert" data-k="' + kind + '">' +
+            '<span class="alert-dot"></span>' +
+            '<div class="alert-body">' +
+            '<div class="alert-line"><b>' + esc(name) + "</b>" +
+            (meta.length ? '<span class="alert-meta">' + esc(meta.join(" · ")) + "</span>" : "") +
+            "</div>" +
+            (a.headline ? '<div class="alert-text">' + esc(a.headline) + "</div>" : "") +
+            "</div></div>"
+          );
+        }).join("");
+        box.hidden = false;
+      }
+
+      function paintHero(summary) {
+        const p = parseAmbient(summary);
+        const tempEl = document.getElementById("heroTemp");
+        const descEl = document.getElementById("heroDesc");
+        const idle = p.temp === null;
+        if (idle) {
+          tempEl.textContent = "—";
+        } else {
+          tempEl.innerHTML = p.temp + '<span class="unit">°C</span>';
+        }
+        tempEl.classList.toggle("is-idle", idle);
+        descEl.classList.toggle("is-idle", idle);
+        descEl.textContent = idle ? "等待数据" : p.weather || "天气";
+        document.getElementById("heroSub").textContent = p.feels !== null ? "体感 " + p.feels + "°C" : "";
+        applySky(p.weather);
+        const chips = [];
+        if (p.humidity !== null) chips.push("<span class='chip'><em>湿度</em><b>" + p.humidity + "%</b></span>");
+        if (p.advice) chips.push("<span class='chip'><em>预报</em><b>" + p.advice.replace(/^未来\s*/, "") + "</b></span>");
+        document.getElementById("heroChips").innerHTML = chips.join("");
+        return p;
+      }
+
+      function moveThumb(seg, btn) {
+        const thumb = seg && seg.querySelector(".seg-thumb");
+        if (!thumb || !btn) return;
+        thumb.style.left = btn.offsetLeft + "px";
+        thumb.style.width = btn.offsetWidth + "px";
+      }
+
+      function syncSeg(value, id = "segSource") {
+        const seg = document.getElementById(id);
+        if (!seg) return;
+        let onBtn = null;
+        seg.querySelectorAll(".seg-btn").forEach(function (b) {
+          const on = b.getAttribute("data-v") === value;
+          b.classList.toggle("on", on);
+          b.setAttribute("aria-pressed", String(on));
+          if (on) onBtn = b;
+        });
+        moveThumb(seg, onBtn);
+      }
+
+      // 中文字体加载完成后按钮宽度会变，滑块位置要跟着校正一次
+      (function initSegThumb() {
+        const groups = [document.getElementById("segSource"), rainFpsSeg].filter(Boolean);
+        const align = () => groups.forEach(seg => moveThumb(seg, seg.querySelector(".seg-btn.on")));
+        align();
+        if (document.fonts && document.fonts.ready) document.fonts.ready.then(align);
+        window.addEventListener("resize", align);
+        if (typeof ResizeObserver === "function") {
+          const observer = new ResizeObserver(align);
+          groups.forEach(seg => observer.observe(seg));
+        }
+      })();
+
+      function unwrap(res) {
+        if (res && typeof res === "object" && res.data !== undefined && (res.status === "ok" || res.status === "error")) {
+          return res.data;
+        }
+        return res;
+      }
+
+      function render(d) {
+        if (!d) return;
+        const summary = d.ambient_text || "";
+        const stale = ambientStale(d, summary);
+        document.getElementById("cityName").textContent = d.default_city || "—";
+        paintHero(stale ? "" : summary);
+        renderAlerts(stale ? [] : d.alerts);
+
+        const badge = document.getElementById("qwBadge");
+        setBadge(
+          badge,
+          d.qweather_configured ? (d.qweather_available ? "ok" : "warn") : "bad",
+          d.qweather_configured ? (d.qweather_available ? "正常" : "降级中") : "未配置"
+        );
+        badge.title = d.qweather_reason || (d.qweather_disabled_until ? "暂停至 " + d.qweather_disabled_until : "");
+
+        const used = d.quota_used || 0;
+        const limit = d.quota_limit || 0;
+        const pct = limit > 0 ? Math.min(100, Math.round((used / limit) * 100)) : 0;
+        document.getElementById("quotaText").textContent = used + " / " + limit;
+        document.getElementById("quotaHint").textContent = limit > 0 ? "已用 " + pct + "%" : "未设置上限";
+        const C = 2 * Math.PI * 32;
+        document.getElementById("ringFg").setAttribute("stroke-dashoffset", String(C - (C * pct) / 100));
+
+        const emptyHint = d.ambient_enabled === false ? "环境天气已关闭" : "暂无数据";
+        const ambEl = document.getElementById("ambientText");
+        const showSummary = summary && !stale;
+        ambEl.textContent = showSummary ? summary : emptyHint;
+        ambEl.classList.toggle("is-idle", !showSummary);
+        document.getElementById("stamp").textContent = d.ambient_at ? "更新于 " + d.ambient_at : "";
+
+        document.getElementById("qwHost").value = d.qweather_api_host || "";
+        const keyEl = document.getElementById("qwKey");
+        keyEl.value = "";
+        keyEl.placeholder = d.qweather_api_key_set ? "已设置，留空表示不修改" : "请填写和风 API Key";
+        document.getElementById("qwLimit").value = d.quota_limit || "";
+
+        applySwitch("alerts_enabled", d.alerts_enabled);
+        applySwitch("sunrise_enabled", d.sunrise_enabled);
+        applySwitch("ambient_enabled", d.ambient_enabled);
+
+        const src = d.ambient_source || "mix";
+        const sel = document.getElementById("selSource");
+        sel.value = src;
+        sel.setAttribute("data-prev", src);
+        syncSeg(src);
+      }
+
+      function setBadge(el, type, text) {
+        el.className = "badge " + type;
+        el.textContent = text;
+      }
+
+      function applySwitch(key, on) {
+        const sw = document.querySelector('.switch[data-key="' + key + '"]');
+        if (sw) sw.className = on ? "switch on" : "switch";
+      }
+
+      async function loadCityTree() {
+        const view = window.AstrBotPluginView || window.AstrBotPluginPage;
+        const list = unwrap(await view.apiGet("/page/cities")) || [];
+        window.cityTree = Array.isArray(list) ? list : [];
+        const sel = document.getElementById("selProv");
+        sel.innerHTML = '<option value="">省份</option>';
+        for (const p of window.cityTree) {
+          const opt = document.createElement("option");
+          opt.value = p.name;
+          opt.textContent = p.name;
+          sel.appendChild(opt);
+        }
+      }
+
+      function citiesOf(provName) {
+        const node = window.cityTree.find(function (p) { return p.name === provName; });
+        return node ? node.cities || [] : [];
+      }
+
+      function pickProvince() {
+        const prov = document.getElementById("selProv").value;
+        const selC = document.getElementById("selCity");
+        const selD = document.getElementById("selDist");
+        selC.innerHTML = '<option value="">城市</option>';
+        selD.innerHTML = '<option value="">区县</option>';
+        selC.disabled = true;
+        selD.disabled = true;
+        if (!prov) return;
+        for (const c of citiesOf(prov)) {
+          const opt = document.createElement("option");
+          opt.value = c.name;
+          opt.textContent = c.name;
+          selC.appendChild(opt);
+        }
+        selC.disabled = false;
+      }
+
+      function pickCity() {
+        const prov = document.getElementById("selProv").value;
+        const city = document.getElementById("selCity").value;
+        const selD = document.getElementById("selDist");
+        selD.innerHTML = '<option value="">区县</option>';
+        selD.disabled = true;
+        if (!city) return;
+        const node = citiesOf(prov).find(function (c) { return c.name === city; });
+        const dists = node ? node.districts || [] : [];
+        for (const d of dists) {
+          const opt = document.createElement("option");
+          opt.value = d;
+          opt.textContent = d;
+          selD.appendChild(opt);
+        }
+        selD.disabled = false;
+      }
+
+      async function saveCity(name) {
+        // 后端现在改完配置就立刻返回（实测 0.1 秒），会话摘要是丢到后台补刷的，
+        // 由 settleAmbient 负责把页面追上来。
+        const btn = document.getElementById("btnCity");
+        const label = btn ? btn.textContent : "";
+        if (btn) {
+          btn.disabled = true;
+          btn.textContent = "设置中…";
+        }
+        try {
+          const data = await apiPost("/page/config", { candidates: [name] });
+          if (data && data.default_city) render(data);
+          document.getElementById("manualCity").value = "";
+          settleAmbient();
+        } catch (err) {
+          showErr("errCity", (err && err.message) || "设置失败");
+        } finally {
+          if (btn) {
+            btn.disabled = false;
+            btn.textContent = label;
+          }
+        }
+      }
+
+      async function pickDistrict() {
+        const val = document.getElementById("selDist").value;
+        if (!val) return;
+        await saveCity(val);
+      }
+
+      async function setManual() {
+        const val = document.getElementById("manualCity").value.trim();
+        if (!val) return;
+        await saveCity(val);
+      }
+
+      async function saveQWeather() {
+        const payload = {
+          host: document.getElementById("qwHost").value.trim(),
+          daily_limit: parseInt(document.getElementById("qwLimit").value, 10) || 0,
+        };
+        const key = document.getElementById("qwKey").value.trim();
+        if (key) payload.api_key = key;
+        try {
+          const data = await apiPost("/page/qweather", payload);
+          if (data && data.default_city) render(data);
+          document.getElementById("qwKey").value = "";
+          settleAmbient();
+        } catch (err) {
+          showErr("errQw", (err && err.message) || "保存失败");
+        }
+      }
+
+      async function toggleFeature(sw) {
+        const key = sw.getAttribute("data-key");
+        const was = sw.classList.contains("on");
+        try {
+          const data = await apiPost("/page/toggle", { key: key, value: !was });
+          applySwitch(key, !was);
+          if (data && data.default_city) render(data);
+          settleAmbient();
+        } catch (err) {
+          showErr("errToggle", (err && err.message) || "操作失败");
+        }
+      }
+
+      function pickSource(value) {
+        const sel = document.getElementById("selSource");
+        sel.value = value;
+        syncSeg(value);
+        changeSource(sel);
+      }
+
+      async function changeSource(sel) {
+        const prev = sel.getAttribute("data-prev") || sel.value;
+        sel.setAttribute("data-prev", sel.value);
+        try {
+          const data = await apiPost("/page/ambient-source", { value: sel.value });
+          if (data && data.default_city) render(data);
+          settleAmbient();
+        } catch (err) {
+          sel.value = prev;
+          syncSeg(prev);
+          showErr("errSource", (err && err.message) || "切换失败");
+        }
+      }
+
+      // 后端改完配置就返回了，会话摘要是丢到后台补刷的。这里隔一会儿再拉几次
+      // 状态，让摘要自己追上来，用户不用再点一次"立即刷新"。
+      let settleTimer = 0;
+      function settleAmbient() {
+        clearTimeout(settleTimer);
+        let left = 5;
+        const tick = async function () {
+          try {
+            const view = window.AstrBotPluginView || window.AstrBotPluginPage;
+            const d = unwrap(await view.apiGet("/page/status"));
+            if (d && d.default_city) render(d);
+          } catch (err) {
+            /* 补拉失败就保持现状，不必弹错 */
+          }
+          left -= 1;
+          if (left > 0) settleTimer = setTimeout(tick, 2000);
+        };
+        settleTimer = setTimeout(tick, 2000);
+      }
+
+      async function refreshAmbient() {
+        try {
+          const data = await apiPost("/page/refresh", {});
+          if (data && data.default_city) render(data);
+        } catch (err) {
+          showErr("errAmbient", (err && err.message) || "刷新失败，已保留上次成功的数据");
+        }
+      }
+
+      // 父容器（PluginViewPage.vue）已经把 {status,data} 信封拆开，只把 data 传进
+      // iframe；出错时它自己 throw，不走返回值。所以这里既要能吃解包后的对象，
+      // 也要兼容原样返回信封的桥（本地预览页就是这种）。
+      async function apiPost(endpoint, payload) {
+        const view = window.AstrBotPluginView || window.AstrBotPluginPage;
+        const raw = await view.apiPost(endpoint, payload || {});
+        if (!raw) return {};
+        if (raw.status === "error") throw new Error(raw.message || "请求失败");
+        if (raw.status === "ok" && raw.data !== undefined) return raw.data;
+        return raw;
+      }
+
+      function showErr(id, msg) {
+        const el = document.getElementById(id);
+        if (!el) return;
+        el.textContent = msg;
+        el.classList.add("show");
+        setTimeout(() => el.classList.remove("show"), 4000);
+      }
+    </script>
+  </body>
+</html>
+
+
+
+
+
+
+
+
