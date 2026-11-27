@@ -6,7 +6,6 @@
 from __future__ import annotations
 
 import asyncio
-import logging
 import time
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
@@ -14,6 +13,7 @@ from datetime import time as dt_time
 from typing import Any, Awaitable, Callable
 
 import aiohttp
+from astrbot.api import logger
 
 from .models import (
     DailyForecast,
@@ -33,8 +33,6 @@ from .models import (
 )
 from .providers.openmeteo import OpenMeteoError, OpenMeteoProvider, wmo_text
 from .providers.qweather import QWeatherError, QWeatherProvider
-
-logger = logging.getLogger("astrbot_plugin_weather")
 
 _CITY_SUFFIXES = ("市", "区", "县", "旗", "盟")
 _WEEKDAYS = "一二三四五六日"
