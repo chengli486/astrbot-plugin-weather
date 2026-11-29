@@ -34,6 +34,7 @@ from .models import (
 from .providers.openmeteo import OpenMeteoError, OpenMeteoProvider, wmo_text
 from .providers.qweather import QWeatherError, QWeatherProvider
 
+
 _CITY_SUFFIXES = ("市", "区", "县", "旗", "盟")
 _WEEKDAYS = "一二三四五六日"
 
@@ -263,6 +264,9 @@ class WeatherService:
         self._ambient: str | None = None
         self._ambient_alerts: tuple[WeatherAlert, ...] = ()
         self._ambient_at: datetime | None = None
+        # 日出日落一天才变一次，按天缓存，避免页面轮询反复消耗额度。
+        self._sun_of_day: tuple[date, str, str, str] | None = None
+        self._sun_retry_at: datetime | None = None
 
     @property
     def qweather_enabled(self) -> bool:
@@ -696,6 +700,32 @@ class WeatherService:
             return None
         return _format_ambient_qweather(location, now, forecast, _yesterday_high(payload))
 
+    async def _today_sun(self) -> tuple[str, str]:
+        """今天的日出日落时间（当地时间的 HH:MM），拿不到就返回空串。"""
+        today = date.today()
+        city = self._config.default_city
+        cached = self._sun_of_day
+        if cached is not None and cached[0] == today and cached[1] == city:
+            return cached[2], cached[3]
+        now = datetime.now()
+        if self._sun_retry_at is not None and now < self._sun_retry_at:
+            return "", ""
+        try:
+            forecast = await self.get_forecast(None, 1)
+        except WeatherError:
+            # 失败了别让页面每次轮询都重试，压十分钟再看。
+            self._sun_retry_at = now + timedelta(minutes=10)
+            return "", ""
+        day = forecast.days[0] if forecast.days else None
+        self._sun_of_day = (
+            today,
+            city,
+            day.sunrise if day is not None else "",
+            day.sunset if day is not None else "",
+        )
+        self._sun_retry_at = None
+        return self._sun_of_day[2], self._sun_of_day[3]
+
     async def status_snapshot(self) -> dict[str, Any]:
         """给插件页面用的运行状态快照。"""
         quota_used = await self._quota.used_today() if self._quota is not None else 0
@@ -712,6 +742,7 @@ class WeatherService:
             blocked_until.strftime("%Y-%m-%d %H:%M:%S") if blocked_until else None
         )
         alerts = sorted(_active_alerts(self._ambient_alerts), key=alert_sort_key)
+        sunrise, sunset = await self._today_sun()
         return {
             "default_city": cfg.default_city,
             "qweather_configured": self._qweather is not None,
@@ -731,6 +762,8 @@ class WeatherService:
             "ambient_source": cfg.ambient_source,
             "alerts_enabled": cfg.alerts_enabled,
             "sunrise_enabled": cfg.sunrise_enabled,
+            "sunrise": sunrise,
+            "sunset": sunset,
             "ambient_text": strip_ambient_hint(self.ambient_text()),
             "ambient_at": (
                 self._ambient_at.strftime("%Y-%m-%d %H:%M:%S")

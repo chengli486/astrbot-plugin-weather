@@ -5,6 +5,41 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>天气</title>
     <script src="/api/plugin/page/bridge-sdk.js"></script>
+    <script>
+      // 首帧前定主题，避免深色偏好下先闪一下白底
+      (function () {
+        var KEY = "astrbot_plugin_weather.theme";
+        var SUN = "astrbot_plugin_weather.sun";
+        function toMin(text) {
+          if (typeof text !== "string") return null;
+          var m = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
+          return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+        }
+        // 日出日落模式下用上次存的时间先撑住首帧，之后等接口数据覆盖
+        function sunMode() {
+          var raw = null;
+          try { raw = localStorage.getItem(SUN); } catch (_) { return null; }
+          if (!raw) return null;
+          var data = null;
+          try { data = JSON.parse(raw); } catch (_) { return null; }
+          if (!data || !data.day) return null;
+          var now = new Date();
+          var today = now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+          if (data.day !== today) return null;
+          var rise = toMin(data.rise);
+          var set = toMin(data.set);
+          if (rise === null || set === null) return null;
+          var minutes = now.getHours() * 60 + now.getMinutes();
+          return (minutes >= rise && minutes < set) ? "light" : "dark";
+        }
+        var pref = null;
+        try { pref = localStorage.getItem(KEY); } catch (_) {}
+        if (pref !== "light" && pref !== "dark" && pref !== "sun") pref = "auto";
+        var mode = pref === "light" || pref === "dark" ? pref : (sunMode() || (matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light"));
+        document.documentElement.setAttribute("data-theme", mode);
+        document.documentElement.style.colorScheme = mode;
+      })();
+    </script>
     <style>
       :root {
         --sky: 47, 107, 255;
@@ -348,6 +383,7 @@
         26%, 66% { filter: brightness(1.08) saturate(1.12); }
         100% { filter: brightness(1) saturate(1); }
       }
+
 
       /* ===== 云系：少云 / 晴间多云 → 多云 → 阴 =====
          云从无到满是同一件事的五个进度，所以这里是一条连续的阶梯：
@@ -1151,7 +1187,7 @@
       }
       .btn.ghost:hover { border-color: var(--accent); color: var(--accent); filter: none; }
       .city-selects { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
-      .toggles { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+      .toggles { display: grid; grid-template-columns: repeat(auto-fit, minmax(232px, 1fr)); gap: 12px; }
       .toggle {
         display: flex; align-items: center; justify-content: space-between; gap: 12px;
         padding: 15px 16px;
@@ -1162,6 +1198,9 @@
       html[data-theme="dark"] .toggle { background: rgba(255, 255, 255, 0.065); }
       .toggle-label { font-size: 13.5px; font-weight: 500; }
       .toggle-label span { display: block; font-size: 11.5px; font-weight: 400; color: var(--muted); margin-top: 2px; }
+      /* 外观是一行独立的设置项：占满整行，窄屏时 seg 自动落到下一行 */
+      .toggle.theme-row { grid-column: 1 / -1; flex-wrap: wrap; row-gap: 10px; }
+      .seg-theme { flex: none; }
       .switch {
         position: relative; flex: none;
         width: 42px; height: 24px;
@@ -1368,6 +1407,16 @@
           <div class="toggle">
             <span class="toggle-label">会话摘要<span>每轮注入当前天气</span></span>
             <div class="switch" data-key="ambient_enabled" onclick="toggleFeature(this)"></div>
+          </div>
+          <div class="toggle theme-row">
+            <span class="toggle-label">外观<span>只影响这个页面</span></span>
+            <div class="seg seg-theme" id="segTheme" role="group" aria-label="页面外观">
+              <span class="seg-thumb" aria-hidden="true"></span>
+              <button type="button" class="seg-btn" data-v="auto">跟随系统</button>
+              <button type="button" class="seg-btn" data-v="sun">日出日落</button>
+              <button type="button" class="seg-btn" data-v="light">浅色</button>
+              <button type="button" class="seg-btn" data-v="dark">深色</button>
+            </div>
           </div>
         </div>
         <div class="err" id="errToggle"></div>
@@ -1651,6 +1700,106 @@
       }).observe(root, {attributes: true, attributeFilter: ["data-theme"]});
       syncSeg(weatherFps, "segRainFps");
       applyWeatherMotion();
+      // 主题：跟随系统 / 日出日落 / 浅色 / 深色，选择记在本地
+      const THEME_KEY = "astrbot_plugin_weather.theme";
+      const SUN_KEY = "astrbot_plugin_weather.sun";
+      const THEME_MODES = ["auto", "sun", "light", "dark"];
+      const themeSeg = document.getElementById("segTheme");
+      const themeMedia = matchMedia("(prefers-color-scheme: dark)");
+      let sunTimes = null;
+      function clockMinutes(text) {
+        if (typeof text !== "string") return null;
+        const m = /^(\d{1,2}):(\d{2})$/.exec(text.trim());
+        return m ? Number(m[1]) * 60 + Number(m[2]) : null;
+      }
+      function sunLocalDay() {
+        const now = new Date();
+        return now.getFullYear() + "-" + String(now.getMonth() + 1).padStart(2, "0") + "-" + String(now.getDate()).padStart(2, "0");
+      }
+      function rememberSun(rise, set) {
+        const riseAt = clockMinutes(rise);
+        const setAt = clockMinutes(set);
+        if (riseAt === null || setAt === null || setAt <= riseAt) return;
+        sunTimes = { rise: riseAt, set: setAt };
+        try {
+          localStorage.setItem(SUN_KEY, JSON.stringify({ day: sunLocalDay(), rise, set }));
+        } catch (_) {}
+        applyDayTime();
+      }
+      // 日出之后、日落之前算白天，其余算夜里
+      function sunMode() {
+        if (!sunTimes) return null;
+        const now = new Date();
+        const minutes = now.getHours() * 60 + now.getMinutes();
+        return minutes >= sunTimes.rise && minutes < sunTimes.set ? "light" : "dark";
+      }
+      function isNight() {
+        if (!sunTimes) return false;
+        const now = new Date();
+        const minutes = now.getHours() * 60 + now.getMinutes();
+        return minutes < sunTimes.rise || minutes >= sunTimes.set;
+      }
+      function applyDayTime() {
+        root.dataset.time = isNight() ? "night" : "day";
+      }
+      let themeMemory = null;
+      function themePref() {
+        if (themeMemory) return themeMemory;
+        let value = null;
+        try { value = localStorage.getItem(THEME_KEY); } catch (_) {}
+        return THEME_MODES.includes(value) ? value : "auto";
+      }
+      function resolveTheme(choice) {
+        if (choice === "light" || choice === "dark") return choice;
+        if (choice === "sun") return sunMode() || (themeMedia.matches ? "dark" : "light");
+        return themeMedia.matches ? "dark" : "light";
+      }
+      function applyTheme(pref, persist) {
+        const choice = THEME_MODES.includes(pref) ? pref : "auto";
+        const mode = resolveTheme(choice);
+        root.setAttribute("data-theme", mode);
+        root.style.colorScheme = mode;
+        syncSeg(choice, "segTheme");
+        if (persist) {
+          themeMemory = choice;
+          try { localStorage.setItem(THEME_KEY, choice); } catch (_) {}
+        }
+      }
+      function syncSunTimes(d) {
+        if (!d) return;
+        rememberSun(d.sunrise, d.sunset);
+        if (themePref() === "sun") applyTheme("sun", false);
+      }
+      if (themeSeg) {
+        themeSeg.querySelectorAll(".seg-btn").forEach(button => {
+          button.addEventListener("click", () => {
+            const value = button.dataset.v;
+            if (!THEME_MODES.includes(value)) return;
+            applyTheme(value, true);
+          });
+        });
+      }
+      (function restoreSun() {
+        let raw = null;
+        try { raw = localStorage.getItem(SUN_KEY); } catch (_) { return; }
+        if (!raw) return;
+        let data = null;
+        try { data = JSON.parse(raw); } catch (_) { return; }
+        if (!data || data.day !== sunLocalDay()) return;
+        rememberSun(data.rise, data.set);
+      })();
+      applyTheme(themePref(), false);
+      applyDayTime();
+      // 只有「跟随系统」时才响应系统外观切换
+      themeMedia.addEventListener("change", () => {
+        if (themePref() === "auto") applyTheme("auto", false);
+      });
+      // 日出日落模式要自己盯着钟，跨过日出或日落那一刻就换；
+      // 夜景判断和主题无关，每天每分钟都要跟着钟走
+      setInterval(() => {
+        if (themePref() === "sun") applyTheme("sun", false);
+        applyDayTime();
+      }, 60000);
       function createRainCanvas(layer) {
         const canvas = document.createElement("canvas");
         const g = canvas.getContext("2d");
@@ -2018,7 +2167,7 @@
       }
 
       // 摘要里写的城市和当前默认城市不一致时，说明新城市的天气还没刷新回来。
-      // 摘要格式：[环境天气] 北京 11-22 00:35。晴 6°C（...）
+      // 摘要格式：[环境天气] 张家港 11-22 00:35。晴 6°C（...）
       function ambientStale(d, summary) {
         if (!summary || !d || !d.default_city) return false;
         const m = summary.match(/^\[环境天气\]\s*([^\s0-9]+)/);
@@ -2125,7 +2274,7 @@
 
       // 中文字体加载完成后按钮宽度会变，滑块位置要跟着校正一次
       (function initSegThumb() {
-        const groups = [document.getElementById("segSource"), rainFpsSeg].filter(Boolean);
+        const groups = [document.getElementById("segSource"), rainFpsSeg, themeSeg].filter(Boolean);
         const align = () => groups.forEach(seg => moveThumb(seg, seg.querySelector(".seg-btn.on")));
         align();
         if (document.fonts && document.fonts.ready) document.fonts.ready.then(align);
@@ -2149,6 +2298,7 @@
         const stale = ambientStale(d, summary);
         document.getElementById("cityName").textContent = d.default_city || "—";
         paintHero(stale ? "" : summary);
+        syncSunTimes(d);
         renderAlerts(stale ? [] : d.alerts);
 
         const badge = document.getElementById("qwBadge");
