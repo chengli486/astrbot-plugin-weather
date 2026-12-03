@@ -377,6 +377,39 @@
         background: var(--field);
         border-color: var(--line);
       }
+      .night-stars { display: none; }
+      html[data-theme="dark"][data-time="night"]:is([data-sky="clear"], [data-sky="few"], [data-sky="partly"], [data-sky="cloudy"]) .hero {
+        background-color: #101a31;
+        border-color: rgba(136, 165, 221, 0.3);
+      }
+      html[data-theme="dark"][data-time="night"]:is([data-sky="clear"], [data-sky="few"], [data-sky="partly"], [data-sky="cloudy"]) .hero > .fx {
+        background-image: radial-gradient(ellipse at 72% 5%, #25395e 0%, transparent 68%),
+          linear-gradient(160deg, #10182c, #182741);
+      }
+      html[data-theme="dark"][data-time="night"]:is([data-sky="clear"], [data-sky="few"], [data-sky="partly"], [data-sky="cloudy"]) .night-stars {
+        display: block;
+        position: absolute;
+        inset: 0;
+        opacity: var(--night-starlight, 1);
+      }
+      html[data-sky="few"] .night-stars { --night-starlight: 0.94; }
+      html[data-sky="partly"] .night-stars { --night-starlight: 0.8; }
+      html[data-sky="cloudy"] .night-stars { --night-starlight: 0.57; }
+      .night-stars > span {
+        position: absolute;
+        width: var(--size);
+        height: var(--size);
+        border-radius: 50%;
+        transform: translate(-50%, -50%);
+        background: var(--star-color);
+        box-shadow: 0 0 var(--halo) var(--star-color);
+        opacity: var(--glow);
+        animation: star-twinkle var(--period) ease-in-out var(--phase) infinite;
+      }
+      @keyframes star-twinkle {
+        0%, 100% { opacity: calc(var(--glow) * 0.52); }
+        48% { opacity: var(--glow); }
+      }
       /* 金色（亮）停留约 40% 周期，橙色（暗）只在首尾一瞬间 */
       @keyframes sunny-glow {
         0% { filter: brightness(1) saturate(1); }
@@ -419,13 +452,12 @@
           rgba(var(--sky), 0.32));
         box-shadow: var(--shadow-lg), inset 0 1px 0 0 rgba(255, 255, 255, 0.12);
       }
-      /* 阴天不是「更大的多云」，是没有形状的一整片灰：
-         覆盖强度比多云再高一档（0.74），但把云的形状抹掉 */
+      /* 阴天用连续的灰云层，渐变放缓，让底色更透亮。 */
       html[data-sky="overcast"] .hero {
         background-image: linear-gradient(135deg,
-          rgba(var(--sky), 0.74),
-          rgba(var(--sky), 0.62) 48%,
-          rgba(var(--sky), 0.44));
+          rgba(var(--sky), 0.64),
+          rgba(var(--sky), 0.53) 48%,
+          rgba(var(--sky), 0.40));
         box-shadow: var(--shadow-lg), inset 0 1px 0 0 rgba(255, 255, 255, 0.10);
       }
       html[data-sky="overcast"] .fx > .clouds > .cl { display: none; }
@@ -436,9 +468,9 @@
         background:
           radial-gradient(ellipse 75% 74% at 28% 0%, rgba(var(--cl-lit), 0.30), transparent 78%),
           radial-gradient(ellipse 78% 60% at 84% 14%, rgba(var(--cl-lit), 0.20), transparent 80%),
-          linear-gradient(168deg, rgba(var(--cl-shade), 0.16), transparent 59%);
+          linear-gradient(168deg, rgba(var(--cl-shade), 0.10), transparent 59%);
       }
-      html[data-theme="dark"][data-sky="overcast"] .fx > .clouds::before { opacity: 0.42; }
+      html[data-theme="dark"][data-sky="overcast"] .fx > .clouds::before { opacity: 0.36; }
 
       /* ===== 体积感云层 =====
          不是两团静态径向渐变——那看着像卡片上贴了两个圆。
@@ -473,6 +505,24 @@
       html[data-theme="dark"][data-sky="partly"]   .fx > .clouds { --cl-bl: 6.4px; }
       html[data-theme="dark"][data-sky="cloudy"]   .fx > .clouds { --cl-bl: 6.6px; }
       html[data-theme="dark"][data-sky="overcast"] .fx > .clouds { --cl-bl: 9px; }
+      /* 云在星图前方漂移，月光只给云沿留一点冷色。 */
+      html[data-theme="dark"][data-time="night"]:is([data-sky="few"], [data-sky="partly"], [data-sky="cloudy"]) .fx > .clouds {
+        --cl-lit: 99, 118, 152;
+        --cl-body: 40, 54, 80;
+        --cl-shade: 16, 25, 43;
+      }
+      html[data-theme="dark"][data-time="night"][data-sky="cloudy"] .fx > .clouds {
+        --cl-s: 1.14;
+        --cl-cover: 0.96;
+      }
+      html[data-theme="dark"][data-time="night"][data-sky="cloudy"] .fx > .clouds > .cl[data-k="3"] {
+        top: 28%;
+        --cl-o: 0.85;
+      }
+      html[data-theme="dark"][data-time="night"][data-sky="cloudy"] .fx > .clouds > .cl[data-k="5"] {
+        bottom: 0;
+        --cl-o: 0.72;
+      }
       /* 数量：少云一朵、晴间多云三朵、多云五朵、阴只剩两团大的 */
       html[data-sky="few"] .fx > .clouds > .cl[data-k="2"],
       html[data-sky="few"] .fx > .clouds > .cl[data-k="3"],
@@ -1010,9 +1060,9 @@
       }
       html[data-theme="dark"][data-sky="overcast"] .hero {
         background-image: linear-gradient(135deg,
-          rgba(var(--sky), 0.20),
-          rgba(var(--sky), 0.14) 50%,
-          rgba(var(--sky), 0.07));
+          rgba(var(--sky), 0.24),
+          rgba(var(--sky), 0.18) 50%,
+          rgba(var(--sky), 0.11));
       }
       html[data-theme="dark"][data-sky="rain"] .hero {
         --rain-bg-start: 0.12;
@@ -1628,6 +1678,52 @@
       let rainCanvas, currentWeather;
       const hero = document.querySelector(".hero");
       const effects = hero.querySelector(".fx");
+      const stars = document.createElement("div");
+      stars.className = "night-stars";
+      // Hipparcos 星表裁取猎户座及周边。坐标由赤经、赤纬投影到卡片，星等越小越亮。
+      const starChart = [
+        [74.2, 22.1, 2.85, "B"], // Alcyone
+        [63.7, 34.1, 0.87, "K"], // Aldebaran
+        [37.2, 34.3, 1.93, "A"], // Alhena
+        [50.6, 62.2, 1.69, "B"], // Alnilam
+        [49.6, 63.4, 1.74, "O"], // Alnitak
+        [51.4, 88.5, 2.58, "F"], // Arneb
+        [73.9, 22.2, 3.62, "B"], // Atlas
+        [53.0, 50.2, 1.64, "B"], // Bellatrix
+        [46.5, 48.6, 0.45, "M"], // Betelgeuse
+        [24.9, 9.8, 1.58, "A"],  // Castor
+        [74.8, 22.1, 3.72, "B"], // Electra
+        [52.8, 15.0, 1.65, "B"], // Elnath
+        [74.6, 21.7, 3.87, "B"], // Maia
+        [84.1, 53.8, 2.54, "M"], // Menkar
+        [74.5, 22.3, 4.14, "B"], // Merope
+        [51.5, 60.8, 2.25, "O"], // Mintaka
+        [40.5, 88.8, 1.98, "B"], // Mirzam
+        [22.5, 15.9, 1.16, "K"], // Pollux
+        [23.8, 52.0, 0.40, "F"], // Procyon
+        [55.3, 73.3, 0.18, "B"], // Rigel
+        [48.1, 75.6, 2.07, "B"], // Saiph
+        [35.6, 86.8, -1.44, "A"], // Sirius
+        [74.7, 21.5, 4.30, "B"], // Taygeta
+        [72.0, 81.7, 2.97, "M"], // Zaurak
+      ];
+      const starColors = { O: "#b6d3ff", B: "#c9dfff", A: "#f0f5ff", F: "#fff7e4", K: "#ffe0af", M: "#ffc599" };
+      starChart.forEach(([x, y, magnitude, spectralType], index) => {
+        const star = document.createElement("span");
+        // 压缩实际亮度跨度，保留暗星，同时让少数亮星突出。
+        const strength = Math.max(0.12, Math.min(1, 10 ** (-0.18 * (magnitude + 0.9))));
+        const period = 3.8 + ((index * 17) % 41) / 10;
+        star.style.left = `${x}%`;
+        star.style.top = `${y}%`;
+        star.style.setProperty("--size", `${0.9 + 2 * strength}px`);
+        star.style.setProperty("--glow", `${0.28 + 0.67 * strength}`);
+        star.style.setProperty("--halo", `${strength > 0.45 ? 3 + 5 * strength : 0}px`);
+        star.style.setProperty("--star-color", starColors[spectralType]);
+        star.style.setProperty("--period", `${period}s`);
+        star.style.setProperty("--phase", `${-period * ((index * 19) % 47) / 47}s`);
+        stars.appendChild(star);
+      });
+      effects.prepend(stars);
       const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
       let visible = true;
       let frame = 0, last = null, nextDraw = null, elapsedMs = 0;
@@ -1697,7 +1793,7 @@
       new MutationObserver(() => {
         collectWeatherAnimations();
         wakeWeather();
-      }).observe(root, {attributes: true, attributeFilter: ["data-theme"]});
+      }).observe(root, {attributes: true, attributeFilter: ["data-theme", "data-time"]});
       syncSeg(weatherFps, "segRainFps");
       applyWeatherMotion();
       // 主题：跟随系统 / 日出日落 / 浅色 / 深色，选择记在本地
@@ -1733,14 +1829,9 @@
         const minutes = now.getHours() * 60 + now.getMinutes();
         return minutes >= sunTimes.rise && minutes < sunTimes.set ? "light" : "dark";
       }
-      function isNight() {
-        if (!sunTimes) return false;
-        const now = new Date();
-        const minutes = now.getHours() * 60 + now.getMinutes();
-        return minutes < sunTimes.rise || minutes >= sunTimes.set;
-      }
       function applyDayTime() {
-        root.dataset.time = isNight() ? "night" : "day";
+        const time = sunMode() === "dark" ? "night" : "day";
+        if (root.dataset.time !== time) root.dataset.time = time;
       }
       let themeMemory = null;
       function themePref() {
@@ -1757,7 +1848,7 @@
       function applyTheme(pref, persist) {
         const choice = THEME_MODES.includes(pref) ? pref : "auto";
         const mode = resolveTheme(choice);
-        root.setAttribute("data-theme", mode);
+        if (root.dataset.theme !== mode) root.dataset.theme = mode;
         root.style.colorScheme = mode;
         syncSeg(choice, "segTheme");
         if (persist) {

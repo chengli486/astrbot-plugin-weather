@@ -2,7 +2,7 @@ name: astrbot_plugin_weather
 display_name: 天气
 desc: 让 AI 查询实时天气与未来多日预报，支持和风天气与 Open-Meteo 双数据源，额度不足或服务异常时自动降级。
 short_desc: 实时天气与多日预报
-version: 1.0.2
+version: 1.0.3
 author: chengli486
 repo: https://github.com/chengli486/astrbot-plugin-weather
 astrbot_version: ">=4.24.2"
